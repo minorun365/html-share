@@ -1795,7 +1795,64 @@ body.page-controls-hidden #page-actions {
     for (const group of groups) appendDateGroup(group.label, group.streams);
   }
 
+  // ── 電波が無いときの表示 ──
+  // ページは別ドメインの閲覧面にあり、そこへは Service Worker を置けない。写しは /sw.js が
+  // この管理面の Cache Storage にしまっておくので、オフラインのときはそれを srcdoc で見せる。
+  // 閲覧面と同じ閉じ込めを保つため、枠に sandbox="allow-scripts"（どのオリジンでもない扱い）を付け、
+  // 閲覧面と同じ CSP を meta で先頭に足す（srcdoc は管理面の CSP も引き継ぐので、両方が効く）。
+  const OFFLINE_CACHE = 'html-share-offline-v1';
+  const OFFLINE_PAGE_CSP = "default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline' data:; img-src data:; font-src data:; media-src data:; frame-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'";
+  const OFFLINE_MISSING_HTML = '<p style="font-family: sans-serif; color: #45454d; padding: 2rem 1.5rem; line-height: 1.8;">'
+    + 'オフラインのため開けません。このページは端末に保存されていません。<br>'
+    + 'スター付きのページと直近1週間のページは、回線があるときに一覧を開くと自動で保存されます。</p>';
+  const offlineCopyUrl = (slug) => new URL(`/__offline-pages__/${encodeURIComponent(slug)}`, location.origin).href;
+
+  async function readOfflineCopy(slug) {
+    try {
+      const saved = await (await caches.open(OFFLINE_CACHE)).match(offlineCopyUrl(slug));
+      return saved ? await saved.text() : null;
+    } catch {
+      return null; // Cache API が使えない環境（http の手元プレビュー・プライベートブラウズなど）
+    }
+  }
+
+  /** CSP の meta を文書の最初の要素にする。本文の <head> を探して差し込むと、コメントの中の <head> などに釣られる */
+  function offlineSrcdoc(html) {
+    const body = html.replace(/^\s*<!doctype[^>]*>/i, '');
+    return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${OFFLINE_PAGE_CSP}">${body}`;
+  }
+
+  function showOfflineCopy(page) {
+    readOfflineCopy(page.slug).then((html) => {
+      if (current !== page) return; // 読んでいる間に別のページへ移った
+      // src は残したままでよい（srcdoc があれば srcdoc が優先される）
+      frame.setAttribute('sandbox', 'allow-scripts');
+      frame.srcdoc = html ? offlineSrcdoc(html) : OFFLINE_MISSING_HTML;
+    });
+  }
+
+  function openPageFrame(page) {
+    if (navigator.onLine === false) showOfflineCopy(page);
+    else loadFrame(page.href);
+  }
+
+  // 回線が切れた・戻ったら、開いているページをその状態に合う見せ方で開き直す
+  addEventListener('offline', () => { if (current) openPageFrame(current); });
+  addEventListener('online', () => { if (current) openPageFrame(current); });
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' })
+      .catch((error) => console.warn('Service Worker を登録できませんでした', error));
+  }
+
   function loadFrame(url) {
+    // 写しを見せていた枠は、sandbox と srcdoc を外してから通常の読み込みへ戻す
+    if (frame.hasAttribute('srcdoc') || frame.hasAttribute('sandbox')) {
+      frame.removeAttribute('srcdoc');
+      frame.removeAttribute('sandbox');
+      frame.src = url;
+      return;
+    }
     const view = frame.contentWindow;
     if (!view) {
       frame.src = url;
@@ -1842,7 +1899,7 @@ body.page-controls-hidden #page-actions {
     } else {
       home.classList.remove('on');
       frame.hidden = false;
-      loadFrame(current.href);
+      openPageFrame(current);
       document.title = `${current.title}｜HTML共有くん`;
       // ブックマークやURL直打ちで開いた場合もここを通るので、未読解除はまとめてここで行う
       markRead(current);

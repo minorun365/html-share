@@ -44,11 +44,25 @@ function securityPolicy(
   uploadOrigin = '',
 ): cloudfront.ResponseHeadersPolicy {
   // 管理面の img-src の blob: は添付する画像のサムネイル、connect-src の uploadOrigin は
-  // スマホの画像を一時置き場へ直接 POST するため
+  // スマホの画像を一時置き場へ直接 POST するため。
+  // connect-src の contentOrigin は、Service Worker（web/sw.js）がオフライン用の写しを取るため。
+  // font-src・media-src の data: は、その写しを srcdoc で見せるとき（srcdoc は管理面の CSP を引き継ぐ）に
+  // 成果物へ埋め込んだフォントや音声を読めるようにするため
   const csp = content
     ? `default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline' data:; img-src data:; font-src data:; media-src data:; frame-src 'none'; connect-src 'none'; form-action 'none'; frame-ancestors ${consoleOrigin}; base-uri 'none'; sandbox allow-scripts`
-    : `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ${uploadOrigin}; frame-src ${contentOrigin}; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`;
+    : `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data:; connect-src 'self' ${uploadOrigin} ${contentOrigin}; frame-src ${contentOrigin}; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`;
   return new cloudfront.ResponseHeadersPolicy(scope, id, {
+    // 閲覧面は、管理面の Service Worker がオフライン用の写しを取れるよう、管理面のオリジンにだけ CORS を返す。
+    // 写しは署名付きURLで取るので、Cookie は送らせない（allowCredentials: false）
+    ...(content ? {
+      corsBehavior: {
+        accessControlAllowOrigins: [consoleOrigin],
+        accessControlAllowMethods: ['GET', 'HEAD'],
+        accessControlAllowHeaders: ['*'],
+        accessControlAllowCredentials: false,
+        originOverride: true,
+      },
+    } : {}),
     securityHeadersBehavior: {
       contentSecurityPolicy: { contentSecurityPolicy: csp, override: true },
       contentTypeOptions: { override: true },
