@@ -1,0 +1,241 @@
+#!/usr/bin/env node
+// 1ページだけ載せる。台帳（pages.yaml）は読まない。
+//
+//   node scripts/engine.mjs page-put.mjs <HTMLのパス> [--stream テーマ] [--title 題] [--account work|me|both]
+//        [--slug 名前] [--standalone true|corners] [--share public|internal|off] [--until YYYY-MM-DD] [--keep YYYY-MM-DD]
+//        [--revoke on|off] [--dry-run]
+//
+// やること：ページの <meta>（無ければ引数）から題・テーマを読む → 索引で slug を決める（同じパスなら前と同じ）→
+// そのページのフォルダだけを site/ に作る（build.mjs の「1ページだけ作る回」）→ そのフォルダだけを S3 へ送る →
+// 索引の項目を1つ直す。一覧（manifest.json）は、索引の変更を受けた Lambda が作り直す。
+// 共有の相手・期限・停止は索引が持つ。引数で渡さなければ前の状態を引き継ぐ。
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { awsProfile, awsRegion, ENGINE_DIR, INSTANCE_DIR, repoBase, shareOrigin, stackOutputs } from './instance.mjs';
+import { ownersFromIndex, viewsFromIndex } from './index-items.mjs';
+import { manifestViews } from './manifest-views.mjs';
+import { dynamoStore, fileStore, indexFromItems, pageKey, resolveSlug, sourceKey } from './index-store.mjs';
+import { readPageMeta } from './page-meta.mjs';
+import { liveExtensionEntries } from './share-extension.mjs';
+import { sanitize, shortHash } from './slug.mjs';
+
+/** 索引の置き場を開く。MY_BRIEFS_INDEX_STORE（JSON ファイル）があればそれ、無ければスタックの表 */
+export async function openStore() {
+  if (process.env.MY_BRIEFS_INDEX_STORE) return fileStore(process.env.MY_BRIEFS_INDEX_STORE);
+  const tableName = stackOutputs()?.PageIndexTableName;
+  if (!tableName) throw new Error('索引の表がありません（cdk-outputs.json に PageIndexTableName が無い）。instance.json に "pageIndex": "shadow" を書いて deploy してください');
+  return dynamoStore({ tableName, region: awsRegion(), profile: awsProfile() });
+}
+
+/**
+ * 索引から作った一覧を、手元の site/ にも写す（URL引き・共有URLの発行など、手元の一覧を読む道具のため）。
+ * 配るのは Lambda が作る S3 側の一覧で、この写しは送らない。
+ */
+export async function writeLocalViews(store, items = null) {
+  // items を渡されたら読み直さない（細い回線では表の全件読みに数十秒かかるため）
+  const { index, shelfItems } = indexFromItems(items ?? await store.scan());
+  const now = new Date();
+  const today = new Date(now.getTime() + 9 * 3600e3).toISOString().slice(0, 10);
+  const views = viewsFromIndex(index, { shelfItems, today, generatedAt: now.toISOString(), manifestViews });
+  for (const [key, body] of Object.entries(views)) {
+    const dest = path.join(INSTANCE_DIR, 'site', key);
+    mkdirSync(path.dirname(dest), { recursive: true });
+    writeFileSync(dest, body);
+  }
+  // 索引の項目そのものの写し。台帳の行を読んでいた道具（共有の棚卸し・仕事の語の警告）が、台帳の代わりに読む
+  writeFileSync(path.join(INSTANCE_DIR, '.index-items.json'), `${JSON.stringify(index)}\n`);
+  return index;
+}
+
+/** 持ち主の対応表（個人のページ・止めた共有・延ばした期限）を索引から作り直し、関所の表へ写す */
+export function syncOwners(index) {
+  writeFileSync(path.join(INSTANCE_DIR, '.page-owners.json'), `${JSON.stringify(ownersFromIndex(index, liveExtensionEntries), null, 2)}\n`);
+  const synced = spawnSync(process.execPath, [path.join(ENGINE_DIR, 'scripts', 'sync-owners.mjs')], { cwd: INSTANCE_DIR, stdio: 'inherit', env: { ...process.env, MY_BRIEFS_HOME: INSTANCE_DIR, MY_BRIEFS_ENGINE: ENGINE_DIR } });
+  if (synced.status !== 0) throw new Error('持ち主の対応表を送れませんでした（ページと索引は送り終えています。もう一度打つと対応表だけ送り直します）');
+}
+
+const ownerState = (p) => JSON.stringify(p ? [p.account === 'work' ? null : p.account, p.revoke === true, p.extend ?? null] : [null, false, null]);
+
+/**
+ * ページを作り直さずに、状態だけ変える（共有をやめる・止める・期限を延ばす・見直し日）。
+ * 元の HTML が手元に無い Mac でも打てる。共有を始めるときは共有用のフォルダを作るので、こちらではなく通常の載せ直しで行う。
+ */
+export function applyState(page, flags) {
+  const next = { ...page };
+  if (flags.share === 'off') Object.assign(next, { shareMode: null, shareRoot: null, shareDir: null, until: null });
+  else if (flags.share) throw new Error('共有を始めるときは、ページを指定して載せ直してください（--state では共有をやめる操作だけできます）');
+  if (flags.revoke) next.revoke = flags.revoke === 'on';
+  if (flags.extend !== undefined) next.extend = flags.extend || null;
+  if (flags.keep) next.keep = flags.keep;
+  if (flags.until) next.until = flags.until;
+  return next;
+}
+
+export function parseArgs(argv) {
+  const flags = {};
+  const rest = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === '--dry-run') flags.dryRun = true;
+    else if (argv[i].startsWith('--')) { flags[argv[i].slice(2)] = argv[i + 1]; i += 1; }
+    else rest.push(argv[i]);
+  }
+  return { flags, rest };
+}
+
+/** 索引の項目（前の状態）＋ページの meta ＋引数から、build.mjs へ渡す1行（台帳の1行と同じ形）を作る */
+export function entryFor({ relPath, slug, meta, flags, previous }) {
+  const entry = { path: relPath, slug };
+  // 前の状態を引き継ぐもの（ページを書き換えずに変える値）
+  if (previous) {
+    if (previous.shareMode === 'internal') entry.share = true;
+    else if (previous.shareMode === 'public') entry.share = 'public';
+    for (const key of ['until', 'keep', 'extend', 'movedFrom']) if (previous[key]) entry[key] = previous[key];
+    if (previous.revoke) entry.revoke = true;
+    // meta の無いページ（他の道具が生成した HTML）は、前に載せたときのテーマ・出し先を使う。
+    // 題は、前に指定してあったときだけ引き継ぐ（指定が無ければ <title> から読み直す）
+    if (previous.titleSet) entry.title = previous.title;
+    for (const key of ['stream', 'account']) if (previous[key]) entry[key] = previous[key];
+    if (previous.standalone) entry.standalone = previous.standalone;
+  }
+  Object.assign(entry, meta);
+  if (flags.stream) entry.stream = flags.stream;
+  if (flags.title) entry.title = flags.title;
+  if (flags.account) entry.account = flags.account;
+  if (flags.standalone) entry.standalone = flags.standalone === 'corners' ? 'corners' : flags.standalone === 'true';
+  if (flags.share === 'off') { delete entry.share; delete entry.until; delete entry.keep; }
+  else if (flags.share === 'public') entry.share = 'public';
+  else if (flags.share === 'internal') entry.share = true;
+  else if (flags.share) throw new Error(`--share の値 "${flags.share}" は不正です（public・internal・off）`);
+  if (flags.until) entry.until = flags.until;
+  if (flags.keep) entry.keep = flags.keep;
+  if (flags.revoke) entry.revoke = flags.revoke === 'on';
+  if (flags.extend !== undefined) { if (flags.extend) entry.extend = flags.extend; else delete entry.extend; }
+  return entry;
+}
+
+function aws(args, { profile, region }) {
+  execFileSync('aws', [...args, '--profile', profile, '--region', region, '--only-show-errors',
+    '--cli-connect-timeout', '10', '--cli-read-timeout', '60'], { stdio: ['ignore', 'inherit', 'inherit'] });
+}
+
+/** site/<dir>/ を s3://bucket/<dir>/ へ送る。消すのはそのフォルダの中だけ */
+export function syncCommands(dir) {
+  const from = `site/${dir}/`;
+  return [
+    // HTML 以外。Cache-Control は付けない（publish-sync.sh と同じ）
+    ['s3', 'sync', from, `s3://__BUCKET__/${dir}/`, '--delete', '--exclude', '*.html'],
+    // HTML。古い版が端末に残らないよう no-store で配る
+    ['s3', 'sync', from, `s3://__BUCKET__/${dir}/`, '--delete', '--exclude', '*', '--include', '*.html',
+      '--content-type', 'text/html; charset=utf-8', '--cache-control', 'no-store, max-age=0'],
+  ];
+}
+
+async function main() {
+  const { flags, rest } = parseArgs(process.argv.slice(2));
+  if (flags.state) {
+    // 状態だけ変える：page-put.mjs --state <slug> [--share off] [--revoke on|off] [--extend 値] [--keep 日付] [--until 日付]
+    const store = await openStore();
+    const page = await store.get(pageKey(flags.state));
+    if (!page || page.removed) throw new Error(`${flags.state} は索引にありません`);
+    const next = applyState(page, flags);
+    if (flags.dryRun) { console.log(JSON.stringify({ before: page, after: next }, null, 2)); return; }
+    if (page.shareDir && !next.shareDir) {
+      const bucket = stackOutputs()?.BucketName;
+      if (!bucket) throw new Error('cdk-outputs.json に BucketName がありません');
+      aws(['s3', 'rm', `s3://${bucket}/${page.shareRoot}/${page.shareDir}/`, '--recursive'], { profile: awsProfile(), region: awsRegion() });
+    }
+    await store.put(next);
+    const index = await writeLocalViews(store);
+    if (ownerState(page) !== ownerState(next)) syncOwners(index);
+    console.log(`✅ 状態を変えました  ${next.title}（${next.slug}）`);
+    return;
+  }
+  if (rest.length !== 1) {
+    console.error('使い方: page-put.mjs <HTMLのパス> [--stream テーマ] [--title 題] [--account work|me|both] [--share public|internal|off] [--until 日付] [--dry-run]');
+    process.exit(2);
+  }
+  const absPath = realpathSync(path.resolve(process.env.INIT_CWD ?? process.cwd(), rest[0]));
+  const base = repoBase();
+  if (!absPath.startsWith(base + path.sep)) throw new Error(`${absPath} は ${base} の外にあります`);
+  const relPath = path.relative(base, absPath);
+  const meta = readPageMeta(readFileSync(absPath, 'utf8'));
+
+  const store = await openStore();
+  const fileBase = path.basename(absPath, path.extname(absPath));
+  const { slug, isNew } = await resolveSlug(store, {
+    source: relPath,
+    want: flags.slug ? sanitize(flags.slug) : null,
+    baseSlug: sanitize(fileBase),
+    hashed: `${sanitize(fileBase)}-${shortHash(relPath).slice(0, 6)}`,
+  });
+  const previous = isNew ? null : await store.get(pageKey(slug));
+  const entry = entryFor({ relPath, slug, meta, flags, previous });
+  const items = await store.scan();
+  const { index } = indexFromItems(items);
+
+  // そのページのフォルダだけを作る
+  const work = mkdtempSync(path.join(tmpdir(), 'kyoyukun-put-'));
+  const resultFile = path.join(work, 'result.json');
+  let result;
+  try {
+    const built = spawnSync(process.execPath, [path.join(ENGINE_DIR, 'scripts', 'build.mjs')], {
+      cwd: INSTANCE_DIR,
+      env: { ...process.env, MY_BRIEFS_HOME: INSTANCE_DIR, MY_BRIEFS_ENGINE: ENGINE_DIR,
+        MY_BRIEFS_ONLY_ENTRY: JSON.stringify({ entry, streams: index.streams }), MY_BRIEFS_ONLY_RESULT: resultFile },
+      encoding: 'utf8',
+    });
+    if (built.status !== 0 || !existsSync(resultFile)) throw new Error(`ページを作れませんでした\n${built.stderr || built.stdout}`);
+    result = JSON.parse(readFileSync(resultFile, 'utf8'));
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+  for (const line of result.problems) console.log(`⚠️  ${line}`);
+  // 載せ直しても残す印（個人用に置いてよいと決めたページ）
+  const workOk = flags['work-ok'] ? flags['work-ok'] === 'on' : previous?.workOk === true;
+  const page = { ...result.page, ...(workOk ? { workOk: true } : {}) };
+
+  // 前の置き場のうち、今回は使わないもの（出し先を仕事⇔個人で変えた・共有をやめた）は消す
+  const previousDirs = previous
+    ? [[...(previous.account === 'me' ? ['me'] : []), 'pages', slug].join('/'),
+      ...(previous.shareDir ? [`${previous.shareRoot}/${previous.shareDir}`] : [])]
+    : [];
+  const dropDirs = previousDirs.filter((dir) => !result.dirs.includes(dir));
+
+  if (flags.dryRun) {
+    console.log(JSON.stringify({ slug, isNew, entry, page, send: result.dirs, drop: dropDirs }, null, 2));
+    return;
+  }
+
+  const bucket = stackOutputs()?.BucketName;
+  if (!bucket) throw new Error('cdk-outputs.json に BucketName がありません');
+  const awsEnv = { profile: awsProfile(), region: awsRegion() };
+  for (const dir of result.dirs) {
+    for (const command of syncCommands(dir)) aws(command.map((arg) => arg.replace('__BUCKET__', bucket)), awsEnv);
+  }
+  if (result.touchIcon) aws(['s3', 'cp', `site/${result.touchIcon}`, `s3://${bucket}/${result.touchIcon}`], awsEnv);
+  for (const dir of dropDirs) aws(['s3', 'rm', `s3://${bucket}/${dir}/`, '--recursive'], awsEnv);
+
+  // 索引を直す。実体を送り終えてから（一覧に出たときには開ける）
+  if (isNew) await store.createPage(page);
+  else await store.put({ pk: pageKey(slug), kind: 'page', ...page });
+  if (isNew && entry.movedFrom) await store.put({ pk: sourceKey(entry.movedFrom), kind: 'src', slug });
+
+  // 手元の一覧の写しを新しくし、持ち主の対応表が変わるときだけ関所の表へ写す。
+  // 表は読み直さず、最初に読んだ項目へ今回書いた分を差し替えて作る（手元の写しなので、並行の書き込みは次の pull で揃う）
+  const written = [{ pk: pageKey(slug), kind: 'page', ...page }];
+  if (isNew) written.push({ pk: sourceKey(page.source), kind: 'src', slug });
+  if (isNew && entry.movedFrom) written.push({ pk: sourceKey(entry.movedFrom), kind: 'src', slug });
+  const writtenKeys = new Set(written.map((item) => item.pk));
+  const fresh = await writeLocalViews(store, [...items.filter((item) => !writtenKeys.has(item.pk)), ...written]);
+  if (ownerState(previous) !== ownerState(page)) syncOwners(fresh);
+
+  console.log(`✅ ${isNew ? '載せました' : '更新しました'}  ${page.title}`);
+  console.log(`   ${shareOrigin()}/pages/${slug}/index.html`);
+  if (page.shareDir) console.log(`   共有: ${shareOrigin()}/${page.shareRoot}/${page.shareDir}/index.html`);
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(new URL(import.meta.url).pathname)) {
+  main().catch((error) => { console.error(`❌ ${error.message}`); process.exit(1); });
+}

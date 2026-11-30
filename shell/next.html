@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="共有くん 試し版">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<title>共有くん｜新しい玄関（試し版）</title>
+<!--
+  新しい玄関（試し版）。いまある仕組みを読むだけの画面で、既存の画面・台帳・ルーチンには書き込まない。
+    あなたの番      … インボックスの未回答カード（/api/reviews）＋返事待ちのセッション＋失敗したルーチン
+    動いているもの  … ルーチンの最後の実行と、Claude が受け持っている依頼
+    つくったもの    … ページの台帳（/manifest.json）を検索と案件で引く
+  ルーチンとセッションの状況は Mac が5分おきに書く /next/status.json（dotfiles の next-door-status）。
+  出すかどうかは instance.json の nextDoor。外して publish すればこの画面ごと消える。
+-->
+<style>
+:root{
+  --blue-deep:#0e0d6a; --blue:#0a4695; --blue-mid:#0862aa; --blue-bright:#0aa0dc;
+  --blue-soft:#eaf2fb; --blue-line:#cfe0f2;
+  --blue-grad:linear-gradient(135deg,#0e0d6a 0%,#0a4695 45%,#0862aa 68%,#01b6ec 100%);
+  --ink:#15151a; --sub:#4a4a54; --mut:#767680; --line:#e8e8ee; --soft:#f7f8fa;
+  --gold:#f0b21f; --gold-deep:#8a5a00; --gold-soft:#fdf5e0;
+  /* 左右の余白は画面幅に応じて16〜56px。段と段の間は --gap */
+  --side:clamp(16px,4vw,56px); --gap:clamp(12px,1.6vw,20px);
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--soft)}
+body{font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;color:var(--ink);
+  line-height:1.75;font-size:15px;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%;font-feature-settings:"palt" 1}
+button,input,select{font:inherit;color:inherit}
+.top{background:var(--blue-grad);color:#fff;padding:calc(14px + env(safe-area-inset-top,0px)) 0 0;position:sticky;top:0;z-index:5}
+/* 幅の上限は1240px（1600pxを超える画面では78%まで、最大1560px）。760pxの柱では PC で左右が空いて縦にだけ長くなり、端から端まで広げると詰まって見える
+   上限の中で、カードは2列まで、一覧は2列までにして、余白は段の間隔へ回す */
+.top-in{max-width:clamp(1240px,78vw,1560px);margin:0 auto;padding:0 max(var(--side),env(safe-area-inset-left))}
+.bar{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.bar h1{font-size:17px;margin:0;font-weight:700;letter-spacing:.02em;color:#fff}
+.bar a{color:#fff;font-size:12.5px;opacity:.9;text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
+.tabs{display:grid;grid-template-columns:repeat(3,1fr);margin-top:12px}
+@media (min-width:900px){.tabs{grid-template-columns:repeat(3,max-content);gap:14px;margin-top:16px}.tabs button{padding:10px 16px 12px;font-size:14.5px}.bar h1{font-size:19px}.top{padding-top:calc(20px + env(safe-area-inset-top,0px))}main{padding-top:26px}}
+.tabs button{background:none;border:0;border-bottom:3px solid transparent;color:#fff;opacity:.72;
+  padding:9px 2px 10px;font-size:14px;font-weight:700;cursor:pointer}
+.tabs button[aria-selected="true"]{opacity:1;border-bottom-color:#fff}
+.tabs button span{font-weight:600;font-size:12px;margin-left:5px;opacity:.9}
+main{max-width:clamp(1240px,78vw,1560px);margin:0 auto;padding:18px max(var(--side),env(safe-area-inset-left)) calc(60px + env(safe-area-inset-bottom,0px))}
+.face[hidden]{display:none}
+h2{font-size:13px;letter-spacing:.08em;color:var(--mut);font-weight:700;margin:clamp(26px,3vw,38px) 2px 12px}
+h2:first-child{margin-top:4px}
+.note{font-size:12.5px;color:var(--mut);margin:8px 2px}
+.warn{background:var(--gold-soft);border:1px solid #f2e2b5;border-radius:12px;padding:10px 14px;font-size:13.5px;color:var(--gold-deep);margin:0 0 14px}
+.empty{background:#fff;border:1px solid var(--line);border-radius:16px;padding:26px 18px;text-align:center;color:var(--sub);font-size:14px}
+
+/* カード：上端に青グラデの帯、中は「頼まれたこと・日付の札・説明の段落・ボタン」 */
+/* カードは720px以上で2列、1800px以上で3列。読む行の長さを伸ばしすぎない */
+.cards{display:grid;gap:var(--gap);grid-template-columns:1fr;align-items:start}
+@media (min-width:720px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (min-width:1800px){.cards{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.card{background:#fff;border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.card::before{content:"";display:block;height:6px;background:var(--blue-grad)}
+.card.quiet::before{background:#c9c9d2}
+.card-in{padding:clamp(14px,1.5vw,20px) clamp(16px,1.7vw,22px) clamp(15px,1.6vw,20px)}
+.card h3{font-size:16.5px;line-height:1.5;margin:0 0 4px;font-weight:700;color:var(--ink);overflow-wrap:anywhere}
+.when{display:inline-block;font-size:11.5px;font-weight:700;color:var(--blue);background:var(--blue-soft);
+  border-radius:99px;padding:1px 10px;margin:0 6px 6px 0}
+.when.gold{color:var(--gold-deep);background:var(--gold-soft)}
+.card p{margin:6px 0;font-size:14px;color:var(--sub);white-space:pre-wrap;overflow-wrap:anywhere}
+.card p.clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:7;overflow:hidden}
+.card p.rec{color:var(--ink)}
+.more{background:none;border:0;padding:0;color:var(--blue-mid);font-size:13px;font-weight:700;cursor:pointer}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.acts button{border-radius:99px;padding:8px 18px;font-size:14px;font-weight:700;cursor:pointer;border:1.5px solid var(--blue-line);background:#fff;color:var(--blue)}
+.acts button.main,.acts a.main{background:var(--blue);border-color:var(--blue);color:#fff}
+.acts a{border-radius:99px;padding:8px 18px;font-size:14px;font-weight:700;border:1.5px solid var(--blue-line);text-decoration:none;display:inline-block}
+.acts button:disabled{opacity:.5}
+.reply{display:flex;gap:8px;margin-top:10px}
+.reply input{flex:1;min-width:0;border:1px solid var(--line);border-radius:12px;padding:9px 12px;font-size:16px;background:#fff}
+.reply button{border-radius:12px;border:0;background:var(--blue-soft);color:var(--blue);font-weight:700;padding:0 16px;cursor:pointer}
+
+/* 行の一覧（ルーチン・ページ） */
+/* 行の一覧も幅に応じて段組みにする。仕切り線は各行の右と下に引き、外周の分は枠の overflow で切る */
+.rows{background:#fff;border:1px solid var(--line);border-radius:16px;overflow:hidden;display:grid;grid-template-columns:1fr}
+@media (min-width:720px){.rows{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (min-width:1800px){.rows{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.row{display:flex;gap:12px;align-items:baseline;justify-content:space-between;padding:clamp(11px,1.1vw,14px) clamp(16px,1.6vw,22px);box-shadow:1px 0 0 var(--line),0 1px 0 var(--line);text-decoration:none;color:inherit}
+.row .l{min-width:0}
+.row .l b{display:block;font-size:14.5px;font-weight:700;overflow-wrap:anywhere}
+.row .l small{display:block;font-size:12px;color:var(--mut);overflow-wrap:anywhere}
+.row .r{flex:none;font-size:12.5px;color:var(--sub);text-align:right;white-space:nowrap}
+.row.bad{background:var(--gold-soft)}
+.row.bad .r{color:var(--gold-deep);font-weight:700}
+a.row:hover{background:#fbfcfe}
+.find{display:grid;gap:8px;grid-template-columns:1fr;margin-bottom:12px}
+.find input,.find select{width:100%;border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:16px;background:#fff}
+@media (min-width:620px){.find{grid-template-columns:1.4fr 1fr;max-width:760px}}
+/* 「動いているもの」は、広い画面では左に要約（セッションと依頼）、右にルーチンの2ペイン。狭い画面では縦に積む */
+.split{display:grid;gap:0 clamp(24px,3vw,44px);grid-template-columns:1fr}
+.split .rows.one{grid-template-columns:1fr}
+@media (min-width:1000px){.split{grid-template-columns:minmax(300px,1fr) minmax(0,2.3fr);align-items:start}}
+.toast{position:fixed;left:50%;bottom:calc(22px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);
+  background:#1c1c22;color:#fff;border-radius:99px;padding:9px 18px;font-size:13.5px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90vw}
+.toast.on{opacity:1}
+</style>
+</head>
+<body>
+<div class="top"><div class="top-in">
+  <div class="bar"><h1>共有くん 試し版</h1><a href="/">いまの玄関へ</a></div>
+  <div class="tabs" role="tablist">
+    <button role="tab" data-face="mine" aria-selected="true">あなたの番<span id="n-mine"></span></button>
+    <button role="tab" data-face="running" aria-selected="false">動いているもの<span id="n-running"></span></button>
+    <button role="tab" data-face="made" aria-selected="false">つくったもの</button>
+  </div>
+</div></div>
+
+<main>
+  <div class="face" id="face-mine">
+    <div id="mine-body"><p class="note">読み込み中</p></div>
+  </div>
+  <div class="face" id="face-running" hidden>
+    <div id="running-body"><p class="note">読み込み中</p></div>
+  </div>
+  <div class="face" id="face-made" hidden>
+    <div class="find">
+      <input id="q" type="search" placeholder="題名・案件名で探す" autocomplete="off">
+      <select id="stream"><option value="">すべての案件</option></select>
+    </div>
+    <div id="made-body"><p class="note">読み込み中</p></div>
+  </div>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const WD = '日月火水木金土';
+  const toast = (text) => { const t = $('toast'); t.textContent = text; t.classList.add('on'); setTimeout(() => t.classList.remove('on'), 2200); };
+
+  function dayLabel(value) {
+    const d = new Date(String(value).replace(' ', 'T'));
+    if (Number.isNaN(d.getTime())) return '';
+    const hm = `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+    const today = new Date(); const y = new Date(Date.now() - 86400000);
+    const same = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+    if (same(d, today)) return `今日 ${hm}`;
+    if (same(d, y)) return `昨日 ${hm}`;
+    return `${d.getMonth() + 1}/${d.getDate()}（${WD[d.getDay()]}）${hm}`;
+  }
+  const dateOnly = (value) => { const d = new Date(value); return Number.isNaN(d.getTime()) ? '' : `${d.getMonth() + 1}/${d.getDate()}（${WD[d.getDay()]}）`; };
+
+  async function sha256(value) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  async function api(path, options = {}) {
+    const headers = options.body ? { 'content-type': 'application/json', 'x-amz-content-sha256': await sha256(options.body) } : {};
+    const response = await fetch(`/api${path}`, { cache: 'no-store', ...options, headers });
+    if (response.status === 401) { location.href = `/auth/login?return=${encodeURIComponent(location.pathname)}`; throw new Error('ログインが必要です'); }
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.error ?? '通信に失敗しました');
+    return body;
+  }
+  const getJson = async (url) => { const r = await fetch(url, { cache: 'no-store' }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); };
+
+  const state = { tasks: null, status: null, manifest: null, errors: {}, dismissed: {} };
+
+  // 「ここから消す」の記録。共有くんのページごとの保存先（/api/page-state/）に置くので、スマホと Mac で同じ状態になる。
+  // 値は消した時刻。そのあとでセッションやルーチンが新しく止まったら、また並ぶ
+  const STATE_KEY = 'next-door';
+  async function loadDismissed() {
+    try { state.dismissed = (await api(`/page-state/${STATE_KEY}`)).state?.dismissed ?? {}; } catch (e) { state.errors.dismissed = e.message; }
+    renderMine();
+  }
+  async function saveDismissed() {
+    const cutoff = Date.now() - 45 * 86400000;  // 古い記録は捨てて、保存の大きさを抑える
+    for (const [key, at] of Object.entries(state.dismissed)) if (new Date(at).getTime() < cutoff) delete state.dismissed[key];
+    await api(`/page-state/${STATE_KEY}`, { method: 'PUT', body: JSON.stringify({ state: { dismissed: state.dismissed } }) });
+  }
+  const isDismissed = (key, sinceMs) => { const at = state.dismissed[key]; return Boolean(at) && new Date(at).getTime() >= sinceMs; };
+  const generatedMs = () => new Date(state.status?.generatedAt ?? Date.now()).getTime();
+  const sessionKey = (s) => `session:${s.id}`;
+  const routineKey = (r) => `routine:${r.name}`;
+  const shownSessions = () => (state.status?.waitingSessions ?? []).filter((s) => !isDismissed(sessionKey(s), generatedMs() - s.ageHours * 3600000));
+  function dismissButton(key, card) {
+    const b = el('button', null, 'ここから消す');
+    b.addEventListener('click', async () => {
+      b.disabled = true; const before = state.dismissed[key]; state.dismissed[key] = new Date().toISOString();
+      try { await saveDismissed(); toast('ここから消しました'); card.remove(); renderMine(); }
+      catch (error) { if (before) state.dismissed[key] = before; else delete state.dismissed[key]; b.disabled = false; toast(`消せませんでした：${error.message}`); }
+    });
+    return b;
+  }
+
+  // ── あなたの番 ──
+  function taskCard(task) {
+    const card = el('div', 'card'); const box = el('div', 'card-in'); card.append(box);
+    box.append(el('h3', null, task.title || String(task.question ?? '').split('\n')[0].slice(0, 60) || '（題なし）'));
+    if (task.updatedAt) box.append(el('span', 'when', dayLabel(task.updatedAt)));
+    if (task.target) box.append(el('span', 'when', task.target));
+    const text = [task.question, task.context].map((v) => String(v ?? '').trim()).filter(Boolean).join('\n\n');
+    if (text) {
+      const p = el('p', 'clamp', text); box.append(p);
+      if (text.length > 220 || text.split('\n').length > 7) {
+        const more = el('button', 'more', '続きを読む');
+        more.addEventListener('click', () => { p.classList.toggle('clamp'); more.textContent = p.classList.contains('clamp') ? '続きを読む' : '閉じる'; });
+        box.append(more);
+      }
+    }
+    if (task.recommendation) box.append(el('p', 'rec', `おすすめ：${task.recommendation}`));
+    const acts = el('div', 'acts');
+    const ok = el('button', 'main', task.kind === 'todo' ? '済んだ' : '承認');
+    const skip = el('button', null, 'スルー');
+    acts.append(ok, skip); box.append(acts);
+    const reply = el('div', 'reply'); const input = el('input'); input.type = 'text'; input.placeholder = '一言で返す';
+    const send = el('button', null, '送る'); reply.append(input, send); box.append(reply);
+    const respond = async (kind) => {
+      const body = kind === 'skip' ? 'スルー' : input.value.trim();
+      if (kind === 'comment' && !body) { input.focus(); return; }
+      [ok, skip, send, input].forEach((x) => { x.disabled = true; });
+      try {
+        await api(`/reviews/${encodeURIComponent(task.id)}/respond`, { method: 'POST', body: JSON.stringify({ kind, text: body }) });
+        toast(kind === 'skip' ? 'スルーしました' : kind === 'comment' ? '返事を送りました' : '承認しました');
+        card.remove(); await loadTasks();
+      } catch (error) {
+        [ok, skip, send, input].forEach((x) => { x.disabled = false; });
+        toast(`送れませんでした：${error.message}`);
+      }
+    };
+    ok.addEventListener('click', () => respond('approve'));
+    skip.addEventListener('click', () => respond('skip'));
+    send.addEventListener('click', () => respond('comment'));
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); respond('comment'); } });
+    return card;
+  }
+
+  function sessionCard(s) {
+    const card = el('div', 'card quiet'); const box = el('div', 'card-in'); card.append(box);
+    box.append(el('h3', null, s.title));
+    const h = s.ageHours; box.append(el('span', 'when', h < 48 ? `${Math.round(h)}時間前から` : `${Math.round(h / 24)}日前から`));
+    box.append(el('span', 'when', s.plan));
+    if (s.need) box.append(el('p', null, s.need));
+    const acts = el('div', 'acts');
+    // 遠隔操作のURLがあれば、そのセッションをスマホ・ブラウザで開いてそこで返事する。無いものだけ題名のコピーに落とす
+    if (/^https:\/\/claude\.ai\/code\/session_[A-Za-z0-9]+$/.test(s.remoteUrl ?? '')) {
+      const open = el('a', 'main', '開いて返事する'); open.href = s.remoteUrl; open.target = '_blank'; open.rel = 'noopener';
+      acts.append(open);
+    } else {
+      const copy = el('button', null, '題名をコピー');
+      copy.addEventListener('click', async () => { try { await navigator.clipboard.writeText(s.title); toast('コピーしました。アプリの検索へ貼ると開けます'); } catch { toast('コピーできませんでした'); } });
+      acts.append(copy);
+      box.append(el('p', 'note', 'このセッションは遠隔操作のURLが無いため、アプリで開きます。'));
+    }
+    acts.append(dismissButton(sessionKey(s), card));
+    box.append(acts);
+    return card;
+  }
+
+  const waitingTasks = () => (state.tasks ?? []).filter((t) => t.status === 'waiting' && t.source !== 'owner');
+  const claudeTasks = () => (state.tasks ?? []).filter((t) => t.status !== 'completed' && (t.source === 'owner' || t.status === 'answered'));
+  const badRoutines = () => (state.status?.routines ?? []).filter((r) => (r.state === 'fail' || r.state === 'late')
+    && !isDismissed(routineKey(r), r.last ? new Date(r.last.replace(' ', 'T')).getTime() : 0));
+
+  function staleNote() {
+    if (state.errors.status) return el('div', 'warn', 'ルーチンとセッションの状況を読めませんでした。この2つはいまの数に入っていません。');
+    const at = state.status?.generatedAt; if (!at) return null;
+    const min = Math.round((Date.now() - new Date(at).getTime()) / 60000);
+    return min > 20 ? el('div', 'warn', `ルーチンとセッションの状況は${min >= 120 ? `${Math.round(min / 60)}時間` : `${min}分`}前のものです（Mac が閉じている間は更新されません）。`) : null;
+  }
+
+  function renderMine() {
+    const body = $('mine-body'); body.textContent = '';
+    if (state.errors.tasks) body.append(el('div', 'warn', `Claudeとの連絡を読めませんでした：${state.errors.tasks}`));
+    const stale = staleNote(); if (stale) body.append(stale);
+    const tasks = waitingTasks(); const sessions = shownSessions(); const bad = badRoutines();
+    const hiddenCount = Object.keys(state.dismissed).length;
+    $('n-mine').textContent = tasks.length + sessions.length + bad.length || '';
+    if (!tasks.length && !sessions.length && !bad.length) body.append(el('div', 'empty', 'いま答える用件はありません'));
+    if (tasks.length) { body.append(el('h2', null, 'ここで答えられる')); const grid = el('div', 'cards'); tasks.forEach((t) => grid.append(taskCard(t))); body.append(grid); }
+    if (bad.length) {
+      body.append(el('h2', null, '止まっているルーチン')); const grid = el('div', 'cards'); body.append(grid);
+      bad.forEach((r) => {
+        const card = el('div', 'card quiet'); const box = el('div', 'card-in'); card.append(box);
+        box.append(el('h3', null, `${r.name}が${r.state === 'fail' ? '失敗' : '動いていない'}`));
+        if (r.last) box.append(el('span', 'when gold', dayLabel(r.last)));
+        box.append(el('p', null, r.note || '記録なし'));
+        const acts = el('div', 'acts'); acts.append(dismissButton(routineKey(r), card)); box.append(acts);
+        grid.append(card);
+      });
+    }
+    if (sessions.length) {
+      body.append(el('h2', null, '返事を待っているセッション'));
+      body.append(el('p', 'note', '「開いて返事する」で、そのセッションがスマホやブラウザで開きます。もう要らないものは「ここから消す」で外せます（セッション自体は消えません）。'));
+      const grid = el('div', 'cards'); sessions.forEach((s) => grid.append(sessionCard(s))); body.append(grid);
+    }
+    if (hiddenCount) {
+      const back = el('button', 'more', `消したものを戻す（${hiddenCount}）`);
+      back.addEventListener('click', async () => {
+        const before = state.dismissed; state.dismissed = {};
+        try { await saveDismissed(); toast('戻しました'); } catch (error) { state.dismissed = before; toast(`戻せませんでした：${error.message}`); }
+        renderMine();
+      });
+      const p = el('p', 'note'); p.append(back); body.append(p);
+    }
+  }
+
+  // ── 動いているもの ──
+  function renderRunning() {
+    const body = $('running-body'); body.textContent = '';
+    const stale = staleNote(); if (stale) body.append(stale);
+    const routines = state.status?.routines ?? []; const mine = claudeTasks();
+    $('n-running').textContent = '';
+    const split = el('div', 'split'); const side = el('div'); const main = el('div'); split.append(side, main);
+    if (state.status) {
+      side.append(el('h2', null, 'セッション'));
+      const rows = el('div', 'rows one');
+      const add = (label, value) => { const r = el('div', 'row'); const l = el('div', 'l'); l.append(el('b', null, label)); r.append(l, el('div', 'r', value)); rows.append(r); };
+      add('直近15分に動いたセッション', `${state.status.activeSessions ?? 0}本`);
+      add('返事を待っているセッション', `${(state.status.waitingSessions ?? []).length}本`);
+      side.append(rows);
+    }
+    if (mine.length) {
+      side.append(el('h2', null, 'Claude が受け持っている依頼'));
+      const rows = el('div', 'rows one');
+      mine.forEach((t) => {
+        const r = el('div', 'row'); const l = el('div', 'l');
+        l.append(el('b', null, t.title || String(t.question ?? '').split('\n')[0].slice(0, 50)));
+        l.append(el('small', null, t.status === 'answered' ? `返事済み：${String(t.responseText ?? '承認').slice(0, 40)}` : '受付待ち'));
+        r.append(l, el('div', 'r', dayLabel(t.updatedAt))); rows.append(r);
+      });
+      side.append(rows);
+    }
+    if (routines.length) {
+      main.append(el('h2', null, 'ルーチン'));
+      const rows = el('div', 'rows');
+      const rank = { fail: 0, late: 1, unknown: 2, ok: 3 };
+      [...routines].sort((a, b) => rank[a.state] - rank[b.state]).forEach((x) => {
+        const r = el('div', `row${x.state === 'fail' || x.state === 'late' ? ' bad' : ''}`); const l = el('div', 'l');
+        l.append(el('b', null, x.name)); l.append(el('small', null, x.note ? `${x.when}｜${x.note}` : x.when));
+        const word = x.state === 'fail' ? '失敗' : x.state === 'late' ? '動いていない' : x.state === 'unknown' ? '記録なし' : '成功';
+        r.append(l, el('div', 'r', x.last ? `${dayLabel(x.last)} ${word}` : word)); rows.append(r);
+      });
+      main.append(rows);
+      main.append(el('p', 'note', 'ログの最後の行から判定しています。'));
+    }
+    if (!side.childNodes.length && !main.childNodes.length) { body.append(el('div', 'empty', '状況データがまだありません')); return; }
+    if (!side.childNodes.length) { body.append(main); return; }
+    if (!main.childNodes.length) { body.append(side); return; }
+    body.append(split);
+  }
+
+  // ── つくったもの ──
+  function renderMade() {
+    const body = $('made-body'); body.textContent = '';
+    if (state.errors.manifest) { body.append(el('div', 'warn', `ページの台帳を読めませんでした：${state.errors.manifest}`)); return; }
+    const m = state.manifest; if (!m) return;
+    const q = $('q').value.trim().toLowerCase(); const stream = $('stream').value;
+    let pages = m.pages ?? [];
+    if (stream) pages = pages.filter((p) => p.stream === stream);
+    if (q) pages = pages.filter((p) => `${p.title} ${p.streamLabel ?? ''}`.toLowerCase().includes(q));
+    pages = [...pages].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    if (!q && !stream) {
+      const dues = (m.shelf ?? []).filter((s) => s.due && s.due >= new Date().toISOString().slice(0, 10)).sort((a, b) => a.due.localeCompare(b.due)).slice(0, 5);
+      if (dues.length) {
+        body.append(el('h2', null, '期日の近い案件'));
+        const rows = el('div', 'rows');
+        dues.forEach((s) => { const a = el('a', 'row'); a.href = `/${s.href}`; const l = el('div', 'l'); l.append(el('b', null, s.title)); if (s.note) l.append(el('small', null, s.note)); a.append(l, el('div', 'r', dateOnly(s.due))); rows.append(a); });
+        body.append(rows);
+      }
+    }
+    body.append(el('h2', null, q || stream ? `見つかったページ ${pages.length}` : '新しいページ'));
+    const shown = pages.slice(0, q || stream ? 80 : 30);
+    if (!shown.length) { body.append(el('div', 'empty', '当てはまるページがありません')); return; }
+    const rows = el('div', 'rows');
+    shown.forEach((p) => { const a = el('a', 'row'); a.href = `/${p.href}`; const l = el('div', 'l'); l.append(el('b', null, p.title)); if (p.streamChip || p.streamLabel) l.append(el('small', null, p.streamChip || p.streamLabel)); a.append(l, el('div', 'r', dateOnly(p.date))); rows.append(a); });
+    body.append(rows);
+    if (pages.length > shown.length) body.append(el('p', 'note', `ほか ${pages.length - shown.length} ページ。探す語を足すと絞れます。`));
+  }
+
+  function fillStreams() {
+    const sel = $('stream'); if (sel.options.length > 1) return;
+    const latest = new Map();
+    for (const p of state.manifest?.pages ?? []) {
+      if (!p.stream) continue; const cur = latest.get(p.stream);
+      if (!cur || String(p.date) > cur.date) latest.set(p.stream, { date: String(p.date), label: p.streamChip || p.streamLabel || p.stream });
+    }
+    [...latest.entries()].sort((a, b) => b[1].date.localeCompare(a[1].date)).forEach(([key, v]) => { const o = el('option', null, v.label); o.value = key; sel.append(o); });
+  }
+
+  async function loadTasks() {
+    try { state.tasks = (await api('/reviews')).items ?? []; delete state.errors.tasks; } catch (e) { state.errors.tasks = e.message; }
+    renderMine(); renderRunning();
+  }
+  async function loadStatus() {
+    try { state.status = await getJson('/next/status.json'); delete state.errors.status; } catch (e) { state.errors.status = e.message; }
+    renderMine(); renderRunning();
+  }
+  async function loadManifest() {
+    try { state.manifest = await getJson('/manifest.json'); delete state.errors.manifest; fillStreams(); } catch (e) { state.errors.manifest = e.message; }
+    renderMade();
+  }
+
+  function show(face) {
+    document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.face === face)));
+    ['mine', 'running', 'made'].forEach((f) => { $(`face-${f}`).hidden = f !== face; });
+    try { localStorage.setItem('next-door-face', face); } catch {}
+    scrollTo(0, 0);
+  }
+  document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => show(b.dataset.face)));
+  $('q').addEventListener('input', renderMade); $('stream').addEventListener('change', renderMade);
+  let first = 'mine'; try { first = localStorage.getItem('next-door-face') || 'mine'; } catch {}
+  show(['mine', 'running', 'made'].includes(first) ? first : 'mine');
+
+  const refresh = () => { loadTasks(); loadStatus(); };
+  refresh(); loadManifest(); loadDismissed();
+  setInterval(() => { if (!document.hidden) refresh(); }, 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+})();
+</script>
+</body>
+</html>

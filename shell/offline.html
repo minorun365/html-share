@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<!-- ⚠️ black-translucent へ戻さないこと。iOS 26 の Liquid Glass は、ホーム画面Webアプリで
+     「本文がステータスバーの背面まで描画されている」とき、そのセーフエリアへ
+     プログレッシブぼかしを敷く（下へ 35〜40pt 伸びる）。CSS にも meta にも opt-out は無い。
+     共有くんは上端が濃い青のベタなので、ぼかしと同時にかかる白味で
+     「常にスクロール中みたいに青がぼやける」状態になっていた。
+     default にすると本文がステータスバーの下から始まり、その帯は theme-color で塗られる。
+     env(safe-area-inset-top) は 0 になるが、全箇所 env(..., 0px) 経由なので素直に畳まれる。 -->
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#0a4695">
+<meta name="robots" content="noindex, nofollow">
+<title>オフラインです ｜ HTML共有くん</title>
+<style>
+  :root { --blue-deep: #0e0d6a; --blue: #0a4695; --ink: #1a1a1f; --sub: #45454d; --mut: #6b6b73; }
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: #f6f7f9; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    color: var(--ink); line-height: 1.8; -webkit-font-smoothing: antialiased;
+    display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh;
+  }
+  .top {
+    background: linear-gradient(135deg, #0e0d6a 0%, #0a4695 45%, #0862aa 68%, #01b6ec 100%);
+    padding: calc(64px + env(safe-area-inset-top, 0px)) max(22px, env(safe-area-inset-left)) 34px;
+    color: #fff;
+  }
+  .top, .top * { color: #fff; }
+  .top .kicker { font-size: 12px; letter-spacing: .16em; font-weight: 700; opacity: .72; margin: 0 0 12px; }
+  .top h1 { font-size: 24px; line-height: 1.4; margin: 0; font-weight: 700; }
+  main { flex: 1; padding: 28px max(22px, env(safe-area-inset-left)) 40px; max-width: 640px; }
+  main p { margin: 0 0 14px; color: var(--sub); font-size: 15px; }
+  .actions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 22px; }
+  .actions a, .actions button {
+    font: inherit; font-size: 14px; font-weight: 700; text-decoration: none; cursor: pointer;
+    padding: 11px 20px; border-radius: 999px; border: 1px solid #cfe0f2; background: #fff; color: var(--blue-deep);
+  }
+  .actions button.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+</style>
+</head>
+<body>
+  <header class="top">
+    <p class="kicker">共有くん</p>
+    <h1>オフラインです</h1>
+  </header>
+  <main>
+    <p>このページは端末に保存されていません。</p>
+    <p>スター付きのページと直近1週間のページは、回線があるときに共有くんを開くと自動で保存され、オフラインでもそのまま読めます。回線が戻ったら再読み込みしてください。</p>
+    <div class="actions">
+      <button type="button" class="primary" onclick="location.reload()">再読み込み</button>
+      <a href="/">トップへ</a>
+    </div>
+  </main>
+</body>
+</html>

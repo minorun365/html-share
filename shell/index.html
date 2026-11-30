@@ -1,0 +1,2436 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<!-- ⚠️ black-translucent へ戻さないこと。iOS 26 の Liquid Glass は、ホーム画面Webアプリで
+     「本文がステータスバーの背面まで描画されている」とき、そのセーフエリアへ
+     プログレッシブぼかしを敷く（下へ 35〜40pt 伸びる）。CSS にも meta にも opt-out は無い。
+     共有くんは上端が濃い青のベタなので、ぼかしと同時にかかる白味で
+     「常にスクロール中みたいに青がぼやける」状態になっていた。
+     default にすると本文がステータスバーの下から始まり、その帯は theme-color で塗られる。
+     env(safe-area-inset-top) は 0 になるが、全箇所 env(..., 0px) 経由なので素直に畳まれる。 -->
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="color-scheme" content="light">
+<title>HTML共有くん</title>
+<link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<!-- crossorigin は必須。これが無いと manifest だけ Cookie 無しで取りに行き 403 になる -->
+<link rel="manifest" href="/app.webmanifest" crossorigin="use-credentials">
+<meta name="apple-mobile-web-app-title" content="共有くん">
+<!-- 上バーの上端と同じ色。ここがずれるとステータスバーの周りが継ぎはぎになる -->
+<meta name="theme-color" content="#0a4695">
+<!-- 一覧の見た目と描画の正本。スマホの個別ページ側も同じものを読む -->
+<script src="/page-list.js"></script>
+<script src="/pull-to-refresh.js" defer></script>
+<script>MyBriefsList.injectIntoHead();</script>
+<script>
+// 一度開いたページをオフラインでも読めるようにする仲介（shell/sw.js）。
+// 登録は origin 単位なので、トップと個別ページのどちらから入っても同じものが立つ。
+if ('serviceWorker' in navigator) {
+  addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' })
+      .catch((error) => console.warn('Service Worker を登録できませんでした', error));
+  });
+}
+</script>
+<style>
+:root {
+  --blue-deep: #0e0d6a;
+  --blue: #0a4695;
+  --blue-mid: #0862aa;
+  --blue-bright: #0aa0dc;
+  --blue-soft: #eaf2fb;
+  --blue-line: #cfe0f2;
+  --blue-grad: linear-gradient(135deg, #0e0d6a 0%, #0a4695 45%, #0862aa 68%, #01b6ec 100%);
+  /* 上バーの配色。ブランドの青を保ったまま、右下へ向かって白へ抜ける。
+     白のにじみは中心を右下の外へ置いてあるので、上端の色には触れない */
+  --bar-glow: radial-gradient(135% 220% at 104% 142%,
+    rgba(255, 255, 255, .82) 0%,
+    rgba(150, 226, 250, .52) 28%,
+    rgba(1, 182, 236, 0) 64%);
+  /* 画面上端に接する色。theme-color と html の背景もこれに合わせること */
+  --safe-top: #0a4695;
+  --ink: #1a1a1f;
+  --sub: #45454d;
+  --mut: #6b6b73;
+  --line: #e5e5ea;
+  --soft: #f6f7f9;
+  --gold: #f0b21f;
+  --gold-deep: #8a5a00;
+  --gold-soft: #fdf3d2;
+  --bg: var(--soft);
+  --panel: #ffffff;
+  --ink-soft: var(--sub);
+  --ink-faint: var(--mut);
+  --accent: var(--blue);
+  --accent-soft: var(--blue-soft);
+  --star: var(--gold);
+  --chip: #f0f3f7;
+  --shadow: 0 1px 6px rgba(26, 26, 31, .04), 0 12px 30px rgba(14, 13, 106, .10);
+  --toggle: 2.75rem;
+  /* Dynamic Island / ステータスバーの高さ。env() を直に書かず変数へ通しておくと、
+     PCのブラウザでも値を差し込んで iPhone の見え方を再現できる（検証用） */
+  --safe-top-inset: env(safe-area-inset-top, 0px);
+  /* 上のバーと一覧カードで共有する左右の余白。ここ1か所だけを直せば全部そろう */
+  --gutter: clamp(1.15rem, 3vw, 2.75rem);
+  --repository-deep: linear-gradient(90deg, #0e0d6a, #0a4695);
+  --repository-mid: linear-gradient(90deg, #0a4695, #0862aa);
+  --repository-bright: linear-gradient(90deg, #0862aa, #01b6ec);
+  --repository-soft: linear-gradient(90deg, #7db8df, #cfe0f2);
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; background: var(--bg); }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  font-size: 15px;
+  -webkit-text-size-adjust: 100%;
+}
+.app { display: flex; height: 100%; }
+main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+iframe { flex: 1; width: 100%; border: 0; background: var(--panel); }
+
+/* ── トップ（ページ未選択）───────────────────────── */
+#home {
+  flex: 1; display: none; overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+#home.on { display: block; animation: home-in .2s ease both; }
+@keyframes home-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* ── 上のバー。名前・件数・検索・インボックス・更新を1行に収める ─────
+   スクロールしても留まるので、下まで読んでから検索やトップへ戻れる */
+.topbar {
+  position: sticky; top: 0; z-index: 12;
+  /* セーフエリアぶんも自分の背景で塗る。ここを本文側へ押し出すと、上端だけ
+     別の色（html の背景）が覗いて継ぎはぎになる */
+  padding-top: var(--safe-top-inset);
+  color: #fff;
+  /* PCは横に長いので斜めのまま。右下へ向かって白へ抜ける */
+  background:
+    var(--bar-glow),
+    linear-gradient(115deg, #0e0d6a 0%, #0a4695 40%, #0862aa 70%, #0aa0dc 100%);
+  box-shadow: 0 6px 20px rgba(14, 13, 106, .16);
+}
+.topbar-inner {
+  height: 3.4rem;
+  padding-right: max(var(--gutter), env(safe-area-inset-right));
+  padding-left: max(var(--gutter), env(safe-area-inset-left));
+  display: flex; align-items: center; gap: .55rem;
+}
+.brand {
+  flex: none;
+  margin-left: -.5rem; padding: .35rem .55rem;
+  display: inline-flex; align-items: center; gap: .45rem;
+  border: 0; border-radius: .6rem; background: transparent; color: #fff;
+  font: inherit; font-size: .95rem; font-weight: 700; letter-spacing: .04em;
+  cursor: pointer; transition: background .16s ease;
+}
+.brand:hover { background: rgba(255, 255, 255, .16); }
+.brand:active { background: rgba(255, 255, 255, .24); }
+.topbar-actions { flex: none; margin-left: auto; display: flex; align-items: center; gap: .4rem; }
+/* 試し版への入口。面を持たない文字のリンクにして、細い縦線でロゴの続きとして置く。
+   丸い面の札にすると2段目のチップ（ピン留め・絞り込み）と同じ形になり、役割が混ざる。
+   形の役割は「右上＝記号だけの道具」「2段目＝面のあるチップ」「ロゴの隣＝文字だけの行き先」 */
+.next-link {
+  flex: none; display: inline-flex; align-items: center; gap: .25rem;
+  margin-left: .1rem; padding: 0 0 0 .7rem;
+  border-left: 1px solid rgba(255, 255, 255, .34);
+  color: rgba(255, 255, 255, .78);
+  font-size: .8rem; font-weight: 600; letter-spacing: .04em; line-height: 1.25;
+  text-decoration: none; white-space: nowrap; transition: color .16s ease;
+}
+.next-link:hover { color: #fff; text-decoration: underline; text-underline-offset: .22em; }
+.next-link[hidden], html[data-account="me"] .next-link, body.searching .next-link { display: none; }
+/* スマホ幅では右上のアイコン4つが画面の外へ押し出されないよう、文字とロゴを少し詰める。それでも入らない幅では出さない */
+@media (max-width: 620px) { .next-link { font-size: .74rem; padding-left: .55rem; margin-left: 0; } }
+@media (max-width: 400px) { .brand { font-size: .86rem; letter-spacing: .02em; } .next-link span { display: none; } }
+@media (max-width: 374px) { .next-link { display: none; } }
+
+/* 丸いガラス調のボタン。検索の閉じた姿と同じ寸法にそろえる */
+.tb-btn {
+  height: 2.2rem; padding: 0 .85rem;
+  display: inline-flex; align-items: center; gap: .4rem;
+  border: 1px solid rgba(255, 255, 255, .3); border-radius: 999px;
+  background: rgba(255, 255, 255, .14); color: #fff;
+  font: inherit; font-size: .78rem; white-space: nowrap; cursor: pointer;
+  transition: background .18s ease, border-color .18s ease;
+}
+.tb-btn:hover { background: rgba(255, 255, 255, .26); border-color: rgba(255, 255, 255, .52); }
+.tb-btn:active { transform: scale(.97); }
+.tb-btn.icon { width: 2.2rem; padding: 0; justify-content: center; }
+.tb-btn svg {
+  width: 1.05rem; height: 1.05rem; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
+@keyframes refresh-spin { to { transform: rotate(360deg); } }
+
+/* インボックスに取り込み待ちが残っているときだけ点ける印。件数は出さない——
+   用があるかどうかさえ分かれば、開いた先に中身が並んでいる。
+   基準はボタンではなくアイコン。ラベルは説明文であって対象ではないので、
+   印は対象を表すシンボルの肩へ乗せる（タブバーのバッジと同じ作法）。
+   こうしておくと、スマホ幅でラベルが消えても位置関係が変わらない */
+.tb-ico { position: relative; flex: none; display: inline-flex; }
+.tb-dot {
+  position: absolute; top: -.16rem; right: -.2rem;
+  width: .44rem; height: .44rem; border-radius: 50%;
+  background: var(--gold);
+  /* ふちは点を背景から起こすためだけのもの。太くすると二重丸に見えて印が鈍る */
+  box-shadow: 0 0 0 .07rem rgba(14, 13, 106, .5);
+}
+
+/* ── 検索。ふだんは虫めがねだけ、押すと横へ伸びて入力欄になる ───── */
+.search {
+  position: relative; flex: none;
+  width: 2.2rem; height: 2.2rem; overflow: hidden;
+  display: flex; align-items: center;
+  border: 1px solid rgba(255, 255, 255, .3); border-radius: 999px;
+  background: rgba(255, 255, 255, .14);
+  transition: width .26s cubic-bezier(.4, 0, .2, 1), background .18s ease, border-color .18s ease;
+}
+body.searching .search {
+  width: min(17rem, 40vw);
+  background: rgba(255, 255, 255, .22);
+  border-color: rgba(255, 255, 255, .55);
+}
+#search-toggle {
+  flex: none; width: 2.15rem; height: 2.15rem;
+  display: flex; align-items: center; justify-content: center;
+  border: 0; background: transparent; color: #fff;
+  cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+#search-toggle svg {
+  width: 1.05rem; height: 1.05rem;
+  fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round;
+}
+#q {
+  flex: 1; min-width: 0; height: 100%; padding: 0;
+  border: 0; background: transparent; color: #fff;
+  /* ⚠️ 16px を下回らせない。iOS Safari は 16px 未満の入力欄にフォーカスすると
+     ページごと拡大し、横幅が画面からはみ出したまま戻らない（ピンチ操作が要る）。
+     バーの中では大きく見えるが、小ささは幅と padding で作る
+     （2026-09-01、検索窓が .82rem で実際に拡大していた） */
+  font: inherit; font-size: 16px;
+  /* 入りきらない文字は末尾を「…」にする。案内文は狭いスマホでも切れない長さにしてあるが、念のため */
+  text-overflow: ellipsis;
+  opacity: 0; transition: opacity .16s ease;
+}
+body.searching #q { opacity: 1; }
+#q::placeholder { color: rgba(255, 255, 255, .6); }
+#q:focus { outline: 0; }
+#q::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+/* ×は文字ではなく虫めがねと同じ線の SVG で描く。文字の「×」は細く小さく、
+   字形のぶん下へずれて見えた。幅も虫めがねのボタンとそろえ、左右の余白を対にする */
+#search-clear {
+  flex: none; width: 2.35rem; height: 100%; padding: 0;
+  display: none; align-items: center; justify-content: center;
+  border: 0; background: transparent; color: rgba(255, 255, 255, .8);
+  cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+#search-clear svg {
+  width: .95rem; height: .95rem;
+  fill: none; stroke: currentColor; stroke-width: 2.3; stroke-linecap: round;
+}
+body.searching.has-query #search-clear { display: flex; }
+#search-clear:hover { color: #fff; }
+
+.home-content { padding: 1.5rem var(--gutter) calc(3rem + env(safe-area-inset-bottom)); }
+
+/* ── 承認待ちの帯。本人の返事が要る確認があるときだけ、一覧の上に1行で出す ─────
+   右上の小さな印だけでは気づけなかったため。
+   面・枠・影・色付きの札を使わず、区切り線と文字の太さだけで組む（チップやカードと形を分けるため）。
+   色は承認待ちの点（--gold）だけ。入りきらない確認は末尾の「+N」に畳む（fitInboxRail） */
+.inbox-rail { display: flex; align-items: center; gap: 1rem; min-width: 0; margin: 0 0 1.5rem; padding: .15rem 0; }
+.inbox-rail[hidden], body.searching .inbox-rail { display: none; }
+.inbox-rail a { color: inherit; text-decoration: none; }
+.ir-head {
+  flex: none; display: inline-flex; align-items: center; gap: .45rem;
+  font-size: .8rem; font-weight: 600; white-space: nowrap; color: var(--t-title);
+}
+.ir-dot { width: .46rem; height: .46rem; border-radius: 50%; background: var(--gold); }
+.ir-n { font-variant-numeric: tabular-nums; font-weight: 500; opacity: .62; }
+.ir-track { flex: 1; min-width: 0; display: flex; align-items: center; overflow: hidden; }
+.ir-item {
+  flex: none; display: inline-flex; align-items: baseline; gap: .45rem; white-space: nowrap;
+  padding: 0 1rem; border-left: 1px solid var(--t-line);
+}
+.ir-item[hidden] { display: none; }
+.ir-t { font-size: .86rem; font-weight: 600; color: var(--t-title); }
+.ir-m { font-size: .72rem; opacity: .6; }
+.ir-item:hover .ir-t { text-decoration: underline; text-underline-offset: .22em; }
+.ir-more .ir-t { color: var(--t-link); }
+@media (max-width: 46rem) {
+  .inbox-rail { margin-bottom: 1.1rem; gap: .7rem; }
+  .ir-label { display: none; }
+  .ir-item { padding: 0 .8rem; }
+}
+
+/* ── 日付の区切り。テーマは「そのテーマの最終更新日」でどの区切りに入るかが決まる ── */
+.dgroup { margin-bottom: 2.5rem; }
+.dgroup:last-child { margin-bottom: 0; }
+.dhead {
+  /* 日付の見出しも、下に並ぶカードと左右の端をそろえる */
+  display: flex; align-items: baseline; gap: .75rem; margin: 0 0 .9rem;
+  font-size: .75rem; font-weight: 700; letter-spacing: .12em;
+  color: var(--blue);
+}
+.dhead::after { content: ""; flex: 1; height: 1px; background: var(--blue-line); opacity: .7; }
+.dcount { order: 3; font-weight: 500; letter-spacing: .02em; color: var(--mut); }
+
+/* 高さのばらつく塊を隙間なく詰めるための多段組み。段数ではなく列幅で指定して
+   いるので、画面幅にそのまま追従する。Grid だと行の高さが一番大きい塊に
+   引っ張られて隙間だらけになるため、こちらを選んでいる */
+.dbody { columns: 23rem 3; column-gap: 1.25rem; }
+
+/* ── テーマの塊。同じ案件のページを 1 枚にまとめて縦の消費を抑える ── */
+.theme, .solo {
+  margin-bottom: 1.25rem; padding: .35rem 0;
+  border: 1px solid rgba(14, 13, 106, .06); border-radius: 1rem;
+  background: var(--panel);
+  box-shadow: 0 1px 2px rgba(26, 26, 31, .03), 0 10px 26px rgba(14, 13, 106, .055);
+  break-inside: avoid; -webkit-column-break-inside: avoid;
+}
+.th { display: flex; align-items: center; gap: .55rem; padding: .7rem 1.05rem .55rem; }
+.tname { font-size: .9rem; font-weight: 700; letter-spacing: .01em; color: var(--blue-deep); }
+.tcount { font-size: .72rem; color: var(--mut); }
+.tlast {
+  margin-left: auto; font-size: .72rem; color: var(--mut);
+  font-variant-numeric: tabular-nums;
+}
+.th > .star {
+  flex: none; width: 2rem; height: 2rem; margin: -.35rem -.45rem -.35rem -.1rem;
+  font-size: 1rem;
+}
+
+/* ── 1 行 1 ページ。タイトル・更新時刻・スターだけに絞る ── */
+.row-wrap { position: relative; }
+.row-wrap + .row-wrap::before {
+  content: ""; position: absolute; left: 1.7rem; right: .7rem; top: 0;
+  height: 1px; background: #f0f0f4;
+}
+.row {
+  display: flex; align-items: center; gap: .6rem;
+  width: calc(100% - .7rem); margin: 0 .35rem;
+  padding: .5rem 2.5rem .5rem 1.05rem;
+  border: 0; border-radius: .55rem; background: transparent;
+  color: inherit; font: inherit; text-decoration: none; text-align: left; cursor: pointer;
+  transition: background .12s ease;
+}
+.row.in { padding-left: 1.35rem; }
+.row-wrap.in + .row-wrap.in::before { left: 2rem; }
+.row-wrap:hover .row { background: #f4f7fc; }
+/* 隣り合う行の境界線は、どちらかに触れている間だけ消す（塗りと線を重ねない） */
+.row-wrap:hover::before,
+.row-wrap:hover + .row-wrap::before { background: transparent; }
+.row .dot { flex: none; width: .4rem; height: .4rem; border-radius: 50%; background: transparent; }
+.row .dot.on { background: var(--blue-bright); box-shadow: 0 0 0 3px rgba(10, 160, 220, .15); }
+.row .t {
+  flex: 1; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: .875rem; line-height: 1.5; color: var(--sub);
+}
+/* 新着は色だけでなく太さでも示す */
+.row .dot.on ~ .t { font-weight: 650; color: var(--ink); }
+.row .sh { flex: none; font-size: .7rem; opacity: .75; }
+.row time {
+  flex: none; font-size: .71rem; letter-spacing: .01em; color: var(--mut);
+  font-variant-numeric: tabular-nums;
+}
+.row-wrap > .star {
+  position: absolute; top: 50%; right: .5rem; transform: translateY(-50%);
+  width: 1.9rem; height: 1.9rem; font-size: .95rem;
+}
+.row-wrap > .star:active { transform: translateY(-50%) scale(.82); }
+/* 1件だけのテーマの行は、更新時刻の左にピンを置く。時刻と ☆ の位置は他の行と同じまま */
+.row .shelf-pin { width: 1.7rem; height: 1.7rem; margin: -.3rem -.2rem; }
+/* 読み終えた行に空の☆が並ぶと視覚ノイズになるので、マウスのある環境では触れたときだけ出す。
+   指で操作する環境ではこの規則が効かず、従来どおり常に見える */
+@media (hover: hover) {
+  .row-wrap > .star:not(.on),
+  .row .shelf-pin:not(.on) { opacity: 0; transition: opacity .12s ease; }
+  .row-wrap:hover > .star:not(.on),
+  .row-wrap:hover .shelf-pin:not(.on),
+  .row-wrap > .star:focus-visible,
+  .row .shelf-pin:focus-visible { opacity: 1; }
+}
+.row-wrap > .restore {
+  position: absolute; top: 50%; right: .5rem; transform: translateY(-50%);
+  min-height: 1.9rem; padding: 0 .6rem;
+  border: 0; border-radius: .5rem; background: var(--blue-soft); color: var(--blue);
+  font: inherit; font-size: .7rem; font-weight: 600; cursor: pointer;
+}
+/* 「戻す」は☆より横幅を食うので、その分だけ行の右を広く空ける */
+.row.off { padding-right: 4.3rem; cursor: default; }
+.row-wrap:has(.row.off):hover .row { background: transparent; }
+.more {
+  display: block; width: calc(100% - .7rem); margin: .15rem .35rem 0;
+  padding: .5rem 1.05rem .55rem 1.35rem;
+  border: 0; border-radius: .55rem; background: transparent;
+  color: var(--blue); font: inherit; font-size: .76rem;
+  text-align: left; cursor: pointer;
+}
+.more:hover { background: #f4f7fc; }
+
+/* ── 絞り込みチップ。ヘッダーの帯の2段目。すべて／スター／進行中の案件を横に並べる ──
+   案件のカードと同じ見た目にすると「読むもの」と「切り替えるもの」の区別が消えるので、
+   一覧の中ではなくヘッダーへ置く。スクロールしてもヘッダーごと残る */
+.chips {
+  display: flex; flex-wrap: wrap; gap: .5rem;
+  padding: .15rem max(var(--gutter), env(safe-area-inset-right)) .85rem max(var(--gutter), env(safe-area-inset-left));
+}
+.chips:empty { display: none; }
+body.searching .chips { display: none; }
+.chip {
+  flex: none; height: 2rem; padding: 0 .8rem;
+  display: inline-flex; align-items: center; gap: .4rem;
+  border: 0; border-radius: 999px;
+  background: rgba(255, 255, 255, .14); color: #fff;
+  font: inherit; font-size: .78rem; font-weight: 650; white-space: nowrap;
+  cursor: pointer; -webkit-tap-highlight-color: transparent;
+  transition: background .16s ease, border-color .16s ease, color .16s ease;
+}
+.chip:hover { background: rgba(255, 255, 255, .24); }
+.chip .n { font-size: .68rem; font-weight: 600; opacity: .78; font-variant-numeric: tabular-nums; }
+.chip .n.soon { color: #ffe08a; opacity: 1; }
+.chip.chip-fold { background: transparent; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .32); opacity: .85; }
+.chip.on { background: #fff; color: var(--blue-deep); box-shadow: 0 2px 10px rgba(14, 13, 106, .18); }
+.chip.on .n { color: var(--mut); }
+.chip.on .n.soon { color: var(--gold-deep); }
+.chip .x {
+  margin: 0 -.45rem 0 .05rem; width: 1.35rem; height: 1.35rem;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 50%; color: var(--mut); font-size: .8rem; line-height: 1;
+}
+.chip .x:hover { background: var(--blue-soft); color: var(--blue); }
+.chip.link .n::after { content: " ↗"; }
+/* 絞り込み中にだけ出す1行。何で絞っているか・締切・メモを本文の先頭で示す */
+.filter-note {
+  margin: 1.1rem var(--gutter) -.4rem; font-size: .8rem; color: var(--sub);
+  overflow-wrap: anywhere;
+}
+.filter-note b { color: var(--blue-deep); }
+.focus-back {
+  margin-right: .7rem; padding: .25rem .7rem; vertical-align: baseline;
+  border: 1px solid var(--blue-line); border-radius: 999px; background: var(--panel);
+  color: var(--blue); font: inherit; font-size: .76rem; font-weight: 650; cursor: pointer;
+}
+.focus-back:hover { background: #f4f7fc; }
+/* 集中表示のカードと左端をそろえる（カードは .home-content の左右の余白の内側で 56rem まで） */
+.filter-note:not([hidden]) {
+  max-width: 56rem; margin-left: auto; margin-right: auto;
+  padding: 0 var(--gutter); box-sizing: content-box;
+}
+
+/* カード見出しのテーマ名。押すとそのテーマだけの集中表示へ */
+.tname-btn {
+  padding: 0; border: 0; background: transparent; font: inherit; text-align: left;
+  cursor: pointer; text-underline-offset: .2em;
+}
+@media (hover: hover) { .tname-btn:hover { text-decoration: underline; } }
+
+/* ── 集中表示：1つのテーマを日ごとのカードに分けて縦に積む。タイトルは省略せず折り返す ── */
+.focus { max-width: 56rem; margin: 0 auto; }
+.focus-head { display: flex; align-items: center; gap: .55rem; margin: 0 0 1rem; padding: 0 1.05rem; }
+.focus-head .tname { margin: 0; min-width: 0; font-size: 1.1rem; }
+.focus-head .tcount { white-space: nowrap; margin-left: auto; }
+.focus-head > .star {
+  flex: none; width: 2rem; height: 2rem; margin: -.35rem -.45rem -.35rem -.1rem; font-size: 1rem;
+}
+.focus-day { padding-bottom: .5rem; }
+.focus-day .fday {
+  margin: 0; font-size: .9rem; font-weight: 700; letter-spacing: .02em;
+  color: var(--blue-deep); font-variant-numeric: tabular-nums;
+}
+.focus-day .row { align-items: flex-start; padding-top: .55rem; padding-bottom: .55rem; }
+.focus-day .row .dot { margin-top: .5rem; }
+.focus-day .row .t { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.focus-day .row time { line-height: 1.5rem; }
+
+
+
+
+.empty { padding: 4rem 0; text-align: center; color: var(--mut); font-size: .85rem; }
+
+/* 削除済みは常設の入口を持たせず、一覧の末尾へ控えめに置く */
+.trash-bar { margin-top: 2.25rem; display: flex; justify-content: center; gap: .5rem; flex-wrap: wrap; }
+#trash-toggle, #archive-toggle {
+  min-height: 2.1rem; padding: 0 .9rem;
+  display: none; align-items: center; gap: .4rem;
+  border: 1px solid var(--line); border-radius: 999px;
+  background: var(--panel); color: var(--ink-faint);
+  font: inherit; font-size: .72rem; cursor: pointer;
+  transition: color .16s ease, border-color .16s ease;
+}
+#trash-toggle.on, #archive-toggle.on { display: inline-flex; }
+/* 保管庫の行。配信から外れたページなので開けない。押すと Mac へ「戻して」を依頼する */
+.archive-row { width: 100%; text-align: left; border: 0; background: none; font: inherit; cursor: pointer; }
+.archive-row .t { color: var(--ink-faint); }
+.archive-row .ask { flex: none; font-size: .68rem; color: var(--ink-faint); }
+#trash-toggle:hover { color: var(--ink); border-color: var(--blue-line); }
+
+/* ── ページ表示中の操作。左にホーム、右にメニューの2つだけ ───────── */
+#home-btn, #page-actions {
+  position: fixed;
+  top: calc(.45rem + var(--safe-top-inset));
+  z-index: 30;
+  display: none;
+  transition: transform .24s ease, opacity .18s ease;
+}
+#home-btn { left: .55rem; }
+#page-actions { right: .55rem; }
+body.page-open #home-btn { display: flex; }
+body.page-open #page-actions { display: block; }
+#home-btn, #page-more {
+  width: var(--toggle); height: var(--toggle); padding: 0;
+  align-items: center; justify-content: center;
+  border: 1px solid rgba(255, 255, 255, .62); border-radius: 1rem;
+  background: rgba(255, 255, 255, .78); color: var(--ink-soft);
+  font: inherit; cursor: pointer; box-shadow: var(--shadow);
+  backdrop-filter: blur(22px) saturate(180%); -webkit-backdrop-filter: blur(22px) saturate(180%);
+}
+#page-more { display: flex; }
+#home-btn:hover, #page-more:hover { background: var(--panel); color: var(--ink); }
+#home-btn svg { width: 1.2rem; height: 1.2rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#page-more svg { width: 1.15rem; height: 1.15rem; fill: currentColor; }
+#page-popover-dismiss {
+  position: fixed; inset: 0; z-index: 29;
+  background: transparent;
+}
+#page-menu,
+#page-share-panel,
+#page-share-toast {
+  position: absolute; top: calc(100% + .45rem); right: 0;
+  border: 1px solid rgba(28, 35, 51, .10); border-radius: 1rem;
+  background: rgba(255, 255, 255, .92); box-shadow: var(--shadow);
+  backdrop-filter: blur(26px) saturate(180%); -webkit-backdrop-filter: blur(26px) saturate(180%);
+}
+#page-menu[hidden], #page-share-panel[hidden], #page-share-toast[hidden] { display: none; }
+#page-menu { width: 15rem; padding: .38rem; }
+#page-share-toast {
+  width: min(18rem, calc(100vw - 1.1rem));
+  padding: .7rem .85rem;
+  color: var(--ink); font-size: .82rem; line-height: 1.4;
+}
+#page-share-toast strong { display: block; font-weight: 650; }
+#page-share-toast .toast-meta {
+  display: block; margin-top: .15rem;
+  color: var(--mut); font-size: .72rem; font-weight: 400;
+}
+.page-action {
+  width: 100%; min-height: 2.75rem; padding: .55rem .7rem;
+  display: flex; align-items: center; gap: .7rem;
+  border: 0; border-radius: .72rem; background: transparent; color: var(--ink);
+  font: inherit; text-align: left; cursor: pointer;
+}
+.page-action + .page-action { border-top: 1px solid rgba(229, 229, 234, .72); border-radius: 0; }
+.page-action:hover { background: rgba(10, 70, 149, .07); }
+.page-action svg { width: 1.05rem; height: 1.05rem; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.page-action.starred { color: var(--gold-deep); }
+.page-action.starred svg { fill: currentColor; }
+.page-action:disabled { opacity: .5; }
+.page-action.delete { color: #d92d20; }
+#page-share-panel {
+  width: min(21rem, calc(100vw - 1.1rem)); padding: .75rem;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .8fr); gap: .55rem;
+}
+#page-share-panel label { display: grid; gap: .25rem; color: var(--mut); font-size: .68rem; }
+#page-share-panel select,
+#page-share-issue {
+  min-width: 0; min-height: 2.4rem; padding: .4rem .55rem;
+  border: 1px solid var(--line); border-radius: .6rem; background: #f6f7f9; color: var(--ink);
+  /* ⚠️ font: inherit だけだと上の label の .68rem を継承して 10.9px になり、
+     iOS Safari が拡大する。ラベルは小さいまま、入力欄だけ 16px で止める */
+  font: inherit; font-size: 16px;
+}
+#page-share-issue {
+  grid-column: 1 / -1; border-color: var(--blue); background: var(--blue); color: #fff;
+  font-weight: 600; cursor: pointer;
+}
+#page-share-issue:disabled { opacity: .72; }
+body.page-controls-hidden #home-btn,
+body.page-controls-hidden #page-actions {
+  transform: translateY(-5rem); opacity: 0; pointer-events: none;
+}
+
+/* ── スマホ ───────────────────────────────────── */
+@media (max-width: 46rem) {
+  /* スマホはチップを折り返さず横へ流す。ヘッダーが何段にも伸びると本文が押し下がる */
+  .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .chips::-webkit-scrollbar { display: none; }
+  html,
+  body {
+    min-height: 100%;
+    background: var(--safe-top);
+    overflow-x: clip;
+    overscroll-behavior-x: none;
+  }
+  body:not(.page-open) {
+    height: auto;
+    min-height: 100dvh;
+  }
+  body.page-open {
+    height: 100%;
+    min-height: 0;
+  }
+  body.page-open .app {
+    height: 100%;
+    min-height: 0;
+  }
+  body:not(.page-open) .app {
+    height: auto;
+    min-height: 100dvh;
+    background: var(--bg);
+  }
+  body:not(.page-open) main {
+    min-height: 100dvh;
+    background: var(--bg);
+  }
+  body:not(.page-open) #home {
+    flex: none;
+    overflow-y: visible;
+    background: var(--bg);
+  }
+  /* Dynamic Island の周りは、幅いっぱい同じ色にする。
+     上端に接する色は theme-color・html の背景・PWAのステータスバーからも決まるが、
+     どれも単色しか置けない。一方 135deg の斜めグラデを高さ110pxの細い帯へ敷くと、
+     上端だけで色が左端から右端まで一気に進む（左は濃紺・右は水色）。
+     この「左右で変わる上端」と「単色しか置けない外側」は原理的に一致しないので、
+     継ぎはぎに見える。だから縦方向のグラデへ組み替え、斜めのニュアンスは
+     上端まで届かない放射グラデ（右下が中心）で足している。
+     上端を濃紺で覆ってフェードさせる手も試したが、覆いとグラデの境目が帯に見えた。 */
+  .topbar {
+    background:
+      var(--bar-glow),
+      linear-gradient(
+        to bottom,
+        var(--safe-top) 0,
+        var(--safe-top) calc(var(--safe-top-inset) + .2rem),
+        /* ⚠️ 中間点を % で置かない。% はバー全体（セーフエリア込み）に対する割合なので、
+           ホーム画面Webアプリのように上端の余白が59pxある状態では、単色の終わり(.2rem)と
+           58%がほぼ重なり、2pxで色が急変して「Dynamic Islandだけ別の島」に見える。
+           Safariのタブは余白が小さいので再現せず、PWAでだけ出る（2026-08-13 実機で再現）。
+           セーフエリアの下から測った実寸で置けば、どちらでも同じなだらかさになる */
+        #0862aa calc(var(--safe-top-inset) + 1.9rem),
+        #0aa0dc calc(var(--safe-top-inset) + 3.2rem)
+      );
+  }
+  .topbar-inner { height: 3.2rem; gap: .35rem; }
+  .tb-btn .label { display: none; }
+  .tb-btn { width: 2.2rem; padding: 0; justify-content: center; }
+  /* 検索中はロゴを畳んで、入力欄に残り幅を全部渡す */
+  body.searching .brand { display: none; }
+  body.searching .search { width: auto; flex: 1; }
+  body.searching .topbar-actions { flex: 1; }
+  .home-content {
+    padding-top: 1.1rem;
+    padding-right: max(1rem, env(safe-area-inset-right, 0px));
+    padding-left: max(1rem, env(safe-area-inset-left, 0px));
+  }
+  /* 集中表示の「‹ すべて」も、上の .home-content と同じ左右の余白にそろえる */
+  .filter-note:not([hidden]) {
+    padding-right: max(1rem, env(safe-area-inset-right, 0px));
+    padding-left: max(1rem, env(safe-area-inset-left, 0px));
+  }
+  .focus-head { padding: 0 .85rem; }
+  .dgroup { margin-bottom: 1.9rem; }
+  .theme, .solo { margin-bottom: .9rem; border-radius: .9rem; }
+  .th { padding: .65rem .85rem .5rem; }
+  .row { padding: .58rem 2.4rem .58rem .85rem; }
+  .row.in { padding-left: 1.15rem; }
+  .row-wrap + .row-wrap::before { left: 1.5rem; }
+  .row-wrap.in + .row-wrap.in::before { left: 1.8rem; }
+  /* 行に「タイトル＋時刻＋★」が入る最小幅を切ると読めなくなるので 1 段で固定する */
+  .dbody { columns: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    transition-duration: .01ms !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  #home-btn, #page-more, #page-menu, #page-share-panel, #page-share-toast {
+    background: #fff; backdrop-filter: none; -webkit-backdrop-filter: none;
+  }
+}
+
+/* ── ヘッダーの右上はアイコンだけにする（2026-09-25）──
+   枠線つきの丸ボタンが3つ並んだ真下に、枠線つきのチップが並ぶと、同じ形の部品が
+   縦横に詰まってごちゃつく。右上は枠も面も外して記号だけにし、押したときだけ淡く光らせる。
+   チップは面だけ（枠なし）。形の役割を「右上＝道具」「2段目＝絞り込み」に分ける */
+.topbar-actions { gap: .15rem; margin-right: -.45rem; }
+.tb-btn, .tb-btn.icon {
+  width: 2.4rem; height: 2.4rem; padding: 0; justify-content: center;
+  border-color: transparent; background: transparent;
+}
+.tb-btn:hover { background: rgba(255, 255, 255, .16); border-color: transparent; }
+.tb-btn .label { display: none; }
+.tb-btn svg { width: 1.15rem; height: 1.15rem; }
+.search { width: 2.4rem; height: 2.4rem; border-color: transparent; background: transparent; }
+.search:hover { background: rgba(255, 255, 255, .16); }
+body.searching .search { background: rgba(255, 255, 255, .2); border-color: transparent; }
+#search-toggle { width: 2.35rem; height: 2.35rem; }
+#search-toggle svg { width: 1.15rem; height: 1.15rem; }
+@media (max-width: 46rem) {
+  .topbar-inner { gap: .5rem; }
+  .tb-btn { width: 2.4rem; }
+  /* チップの段まで濃い青を保つ。上の段だけの寸法で水色へ抜けると、白文字のチップが薄く沈む */
+  .topbar {
+    background:
+      var(--bar-glow),
+      linear-gradient(
+        to bottom,
+        var(--safe-top) 0,
+        var(--safe-top) calc(var(--safe-top-inset) + .2rem),
+        #0862aa calc(var(--safe-top-inset) + 2.4rem),
+        #0a86c8 calc(var(--safe-top-inset) + 6.2rem)
+      );
+  }
+}
+
+
+
+
+/* カード見出しの「進行中へ入れる」。☆ と同じ寸法で左に並べる */
+.th .tcount { white-space: nowrap; margin-left: auto; }
+.th .tname { min-width: 0; }
+.shelf-pin {
+  flex: none; width: 2rem; height: 2rem; margin: -.35rem -.3rem -.35rem .1rem;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 0; border-radius: .45rem; background: transparent; color: var(--ink-faint); cursor: pointer;
+  transition: color .16s ease, background .16s ease, transform .16s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.shelf-pin:active { transform: scale(.82); }
+.shelf-pin svg {
+  width: 1rem; height: 1rem; transform: rotate(35deg);
+  fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+.shelf-pin.on { color: var(--blue); }
+.shelf-pin.on .head { fill: currentColor; }
+@media (hover: hover) {
+  .shelf-pin:hover { background: var(--chip); color: var(--blue); }
+}
+/* インボックスは仕事・個人の一覧から共通で使う。 */
+/* ── アカウントの切り替え（PC・スマホ共通）──
+   右上の人のアイコンから、ログイン中のメールアドレスを選んで一覧を切り替える。
+   一覧のいちばん下の「別のアカウントでログイン」から、もう一方のアドレスでも入れる */
+.acct { position: relative; flex: none; }
+.acct-btn svg { fill: currentColor; stroke: none; }
+/* 「⋯」の中の操作（一覧を更新）。アカウントの段と同じ行の作りで、記号を左に置く */
+/* .acct-item より後ろの定義に負けないよう、2つ重ねて詳細度を上げる */
+.acct-item.menu-action { grid-template-columns: 1rem 1fr; border-bottom: 1px solid var(--line); border-radius: 10px 10px 0 0; margin-bottom: .25rem; padding-bottom: .75rem; }
+.acct-item.menu-action svg { visibility: visible; order: -1; }
+/* 2つ並ぶ「⋯」の操作は、下の線を最後の1つだけに引く */
+.acct-item.menu-action:has(+ .menu-action) { border-bottom: 0; border-radius: 10px; margin-bottom: 0; padding-bottom: .65rem; }
+.acct-item.tz-toggle[aria-checked="true"] { color: var(--blue); font-weight: 700; }
+body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
+.acct-btn[aria-expanded="true"] { background: rgba(255, 255, 255, .16); }
+.acct-menu {
+  position: absolute; top: calc(100% + .4rem); right: 0; z-index: 30;
+  width: 19rem; padding: .35rem;
+  background: #fff; color: var(--ink);
+  border: 1px solid var(--line); border-radius: 14px;
+  box-shadow: 0 12px 32px rgba(14, 13, 106, .18);
+}
+.acct-menu[hidden] { display: none; }
+.tb-btn[hidden] { display: none; }
+.acct-head { margin: 0; padding: .55rem .7rem .3rem; font-size: .7rem; font-weight: 700; color: var(--mut); letter-spacing: .06em; }
+.acct-item {
+  display: grid; grid-template-columns: 1fr 1rem; align-items: center; gap: .6rem;
+  width: 100%; padding: .65rem .7rem; border-radius: 10px;
+  color: var(--ink); text-decoration: none; font: inherit; font-size: .86rem; text-align: left;
+  background: transparent; border: 0; cursor: pointer;
+}
+.acct-item:hover { background: var(--soft); }
+.acct-item .acct-email { min-width: 0; overflow-wrap: anywhere; }
+.acct-item.current .acct-email { font-weight: 700; }
+.acct-item svg { width: 1rem; height: 1rem; fill: none; stroke: var(--blue); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; visibility: hidden; }
+.acct-item.current svg { visibility: visible; }
+.acct-item.current { cursor: default; }
+.acct-add { border-top: 1px solid var(--line); border-radius: 0 0 10px 10px; margin-top: .25rem; padding-top: .75rem; color: var(--blue); font-size: .82rem; }
+.acct-add svg { visibility: visible; order: -1; }
+.acct-add { grid-template-columns: 1rem 1fr; }
+@media (max-width: 46rem) {
+  /* スマホはアイコンの位置から伸ばすと狭いので、画面の左右いっぱいに出す */
+  .acct-menu {
+    position: fixed; left: max(1rem, env(safe-area-inset-left, 0px)); right: max(1rem, env(safe-area-inset-right, 0px));
+    top: calc(var(--safe-top-inset) + 3.4rem); width: auto;
+  }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <main>
+    <iframe id="frame" title="選択中のページ" allow="clipboard-write" hidden></iframe>
+    <div id="home" class="on">
+      <header class="topbar">
+        <div class="topbar-inner">
+          <button class="brand" id="brand" type="button" title="トップへ戻る">
+            <span class="label">HTML共有くん</span>
+          </button>
+          <!-- 新しい玄関（試し版）への入口。instance.json の nextDoor が true のときだけ、build が hidden を外す -->
+          <a class="next-link" id="next-link" href="/next/" hidden>試し版<span aria-hidden="true">›</span></a>
+          <div class="topbar-actions">
+            <div class="search" id="search">
+              <button id="search-toggle" type="button" aria-label="検索する" aria-expanded="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.4" fill="none"/><path d="m20 20-4.2-4.2"/></svg>
+              </button>
+              <input id="q" type="search" placeholder="タイトル・リポジトリ" autocomplete="off" tabindex="-1">
+              <button id="search-clear" type="button" aria-label="検索語を消す">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg>
+              </button>
+            </div>
+            <button class="tb-btn icon" id="memo" type="button" aria-label="一時置き場" title="一時置き場">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 4.5h9l4 4v11h-13z"/><path d="M14.5 4.5v4h4M8.5 12.5h7M8.5 16h5"/></svg>
+            </button>
+            <button class="tb-btn icon" id="review" type="button" aria-label="Claudeとの連絡" title="Claudeとの連絡">
+              <span class="tb-ico">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13h4l1.4 2.4h5.2L16 13h4M4 13l2.6-7h10.8L20 13v5H4z"/></svg>
+                <span class="tb-dot" id="review-dot" hidden></span>
+              </span>
+            </button>
+            <!-- 更新とアカウントは押す回数が少ないので「⋯」にしまう。
+                 右上はスマホでも4つ（検索・一時置き場・Claudeとの連絡・⋯）に保つ。
+                 一時置き場と Claudeとの連絡はアイコンだけで、名前は開いた画面の題で見せる -->
+            <div class="acct" id="acct">
+              <button class="tb-btn icon acct-btn" id="acct-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="その他の操作" title="その他の操作">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>
+              </button>
+              <div class="acct-menu" id="acct-menu" role="menu" hidden>
+                <button class="acct-item menu-action" id="refresh" type="button" role="menuitem">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6v5h-5M19 11a7 7 0 1 0 .2 5"/></svg><span>一覧を更新</span>
+                </button>
+                <!-- 出張中だけ使うので「⋯」にしまう。押すたびに日本時間と切り替わる -->
+                <button class="acct-item menu-action tz-toggle" id="tz-toggle" type="button" role="menuitemcheckbox" aria-checked="false">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/></svg><span id="tz-toggle-label">ラスベガス時間で表示</span>
+                </button>
+                <div id="acct-list"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <nav class="chips" id="chips" aria-label="一覧の絞り込み"></nav>
+      </header>
+      <p class="filter-note" id="filter-note" hidden></p>
+      <div class="home-content">
+        <nav class="inbox-rail" id="inbox-rail" aria-label="承認待ち" hidden>
+          <a class="ir-head" href="/review/index.html"><span class="ir-dot"></span><span class="ir-label">承認待ち</span><span class="ir-n" id="inbox-rail-n"></span></a>
+          <div class="ir-track" id="inbox-rail-track"></div>
+        </nav>
+        <div id="tiles"></div>
+        <div class="trash-bar">
+          <button id="trash-toggle" type="button"><span id="trash-label"></span></button>
+          <button id="archive-toggle" type="button"><span id="archive-label"></span></button>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div id="page-popover-dismiss" hidden></div>
+<button id="home-btn" type="button" aria-label="トップへ戻る" title="トップへ戻る">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.2 12 4.5l8 6.7M6.4 9.6V19h11.2V9.6"/></svg>
+</button>
+<div id="page-actions">
+  <button id="page-more" type="button" aria-label="ページ操作を開く" aria-haspopup="menu" aria-expanded="false" aria-controls="page-menu">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>
+  </button>
+  <div id="page-menu" role="menu" aria-label="ページ操作" hidden>
+    <button class="page-action" id="page-star" type="button" role="menuitem" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9L12 3Z"/></svg><span>スターを付ける</span>
+    </button>
+    <button class="page-action" id="page-unread" type="button" role="menuitem" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5h17v11h-17zM3.5 7.5 12 14l8.5-6.5"/></svg><span>未読に戻す</span>
+    </button>
+    <button class="page-action" id="page-refresh" type="button" role="menuitem">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6v5h-5M19 11a7 7 0 1 0 .2 5"/></svg><span>更新</span>
+    </button>
+    <button class="page-action" id="page-share" type="button" role="menuitem">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M8 8l4-4 4 4M5 13v6h14v-6"/></svg><span>共有URLを発行</span>
+    </button>
+    <button class="page-action delete" id="page-delete" type="button" role="menuitem">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5"/></svg><span>一覧から削除</span>
+    </button>
+  </div>
+  <div id="page-share-panel" aria-label="共有URLの発行" hidden>
+    <label>公開範囲<select id="page-share-scope"><option value="i">社内限定</option><option value="p">IP制限なし</option></select></label>
+    <label>有効日数<select id="page-share-days"><option>1</option><option>3</option><option selected>7</option><option>14</option><option>30</option></select></label>
+    <button id="page-share-issue" type="button">発行してコピー</button>
+  </div>
+  <div id="page-share-toast" role="status" hidden>
+    <strong>コピーしました</strong>
+    <span class="toast-meta"></span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const frame = $('frame'), home = $('home'), tilesEl = $('tiles');
+  const searchBox = $('search'), searchToggle = $('search-toggle'), searchClear = $('search-clear');
+  const refresh = $('refresh'), pageRefresh = $('page-refresh');
+  const pageMore = $('page-more'), pageMenu = $('page-menu'), pageSharePanel = $('page-share-panel');
+  const pageShareToast = $('page-share-toast'), pagePopoverDismiss = $('page-popover-dismiss');
+  const pageStar = $('page-star'), pageUnread = $('page-unread'), pageShare = $('page-share'), pageDelete = $('page-delete'), pageShareIssue = $('page-share-issue');
+  let shareToastTimer = 0;
+  const trashToggle = $('trash-toggle'), trashLabel = $('trash-label');
+  const archiveToggle = $('archive-toggle'), archiveLabel = $('archive-label');
+  // 個人アドレスでログインしたときの一覧。URL は仕事と同じ / で、関所が返した写しに印がある。
+  // 表示設定と端末内の保存を仕事と分ける
+  const ACCOUNT = document.documentElement.dataset.account === 'me' ? 'me' : 'work';
+  const IS_ME = ACCOUNT === 'me';
+  const LOCAL_PREFIX = IS_ME ? 'me:' : '';
+  const STAR_KEY = `${LOCAL_PREFIX}mb_starred_pages`;
+  const STREAM_STAR_PREFIX = '@stream:';
+  const HIDDEN_KEY = `${LOCAL_PREFIX}mb_hidden_pages`;
+  const READ_KEY = `${LOCAL_PREFIX}mb_read_marks`;
+  const SHELF_DONE_KEY = `${LOCAL_PREFIX}mb_shelf_done`;
+  const SHELF_ADDED_KEY = `${LOCAL_PREFIX}mb_shelf_added`;
+  const PREFERENCES_URL = IS_ME ? '/api/preferences?account=me' : '/api/preferences';
+  const APP_NAME = 'HTML共有くん';
+  // 相手へ渡す共有URLの先頭。正本は scripts/share-origin.mjs（test-share-origin で一致を検査）
+  const SHARE_ORIGIN = '__SHARE_ORIGIN__';
+  // 閲覧面を分けたインスタンスだけ入る（build.mjs が差し込む。分けていなければ空）。
+  // 枠は管理面の /pages/ を経由せず閲覧面のURLを直接開く。経由すると管理面の関所→受け渡し→ページと
+  // 往復が2回増え、回線が遅いと枠が長く真っ白のままになる（2026-11-29 に仕事用で起きた）。
+  // 閲覧用 Cookie が無い・切れたときは、閲覧面の関所が管理面の /pages/ へ送り返すので、経由した場合と同じ所に着く
+  const CONTENT_ORIGIN = '__CONTENT_HOST__' && location.protocol === 'https:' ? 'https://__CONTENT_HOST__' : '';
+  if (CONTENT_ORIGIN) {
+    // 一覧を読んでいる間に、閲覧面への接続（DNS・TCP・TLS）を先に済ませておく
+    const preconnect = document.createElement('link');
+    preconnect.rel = 'preconnect';
+    preconnect.href = CONTENT_ORIGIN;
+    preconnect.crossOrigin = 'use-credentials';
+    document.head.append(preconnect);
+  }
+  function frameUrl(href) {
+    // 電波の有無にかかわらず閲覧面を開く（ページの写しは閲覧面の SW だけが持つ）
+    const page = CONTENT_ORIGIN && /^\/?pages\/([a-z0-9-]+)(\/.*)?$/.exec(href);
+    return page ? `${CONTENT_ORIGIN}/${page[1]}${page[2] || '/'}` : href;
+  }
+  // 本人が開くホストの一覧（独自ドメイン・別入口・共有URLのホスト）。build.mjs が instance の設定から差し込む。
+  // ドメインを固定で書くと、入口を替えたときにトップだけ同期が止まる（2026-11-02〜11-06 に起きた）
+  const OWNER_HOSTS = '__OWNER_HOSTS__'.split(',');
+  const CAN_SYNC = location.protocol === 'https:' && OWNER_HOSTS.includes(location.hostname);
+  // 同期が止まっていた間に端末の中だけに付いたスター・削除済みを、最初の同期で一度だけ合流させる印
+  const LOCAL_MERGE_KEY = `${LOCAL_PREFIX}mb_local_prefs_merged_2026_11`;
+  let allPages = [], pages = [], current = null, meta = null, shareSigningKey = '';
+  let starred = new Set();
+  // スターは仕事と個人で共通。この一覧に無いページ（もう一方の一覧のページ）のスターは
+  // 消さずに預かって書き戻すときに一緒に送る。保存値を読めていないうちはスターを送らない
+  let foreignStarred = [];
+  let starsLoaded = false;
+  let hiddenSources = new Set();
+  // 進行中の棚から ✓ で下ろした項目の id。棚の台帳（shelf.yaml）は書き換えず、本人設定として同期する
+  let shelfDone = new Set();
+  // 本人がチップの「＋ 追加」で進行中へ足したテーマのキー（足した順）
+  let shelfAdded = [];
+  // 棚の行を押して絞り込み中のテーマキー。もう一度押すと解除する
+  let shelfFilter = null;
+  // 1ヶ月より先の期限のチップを、末尾の「ほか◯件」から開いているか（画面を開き直すと畳む）
+  let shelfFarOpen = false;
+  // { ページの source: 開いたときの更新日時 }。更新日時ごと持つので、再更新で自動的に未読へ戻る
+  let readMarks = {};
+  let knowsReadMarks = false;
+  let showingTrash = false;
+  // 保管庫：更新から30日を過ぎて配信から外したページ（manifest.archived）。タイトルだけを持つ
+  // 保管庫の行は archive.json に分けてあり、開いたときにだけ取る。トップは件数（list.json の archivedCount）だけを持つ
+  let archivedPages = [], archivedCount = 0, archiveLoading = null, showingArchive = false;
+  function loadArchive() {
+    archiveLoading ??= fetch(`/archive.json?account=${ACCOUNT}`, { cache: 'no-store' })
+      .then((response) => (response.ok ? response.json() : Promise.reject(new Error(`archive.json ${response.status}`))))
+      .then((data) => {
+        archivedPages = [...(data.archived ?? [])].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+        archivedCount = archivedPages.length;
+      })
+      .catch((error) => {
+        archiveLoading = null; // 次に押したときに取り直す
+        throw error;
+      });
+    return archiveLoading;
+  }
+  let filterText = '';
+  let preferenceSaveTimer = null;
+  let onBootCopy = false; // 前回の写しで描いていて、まだサーバーの本人設定と合わせていない間
+  // テーマ内で最初に見せる件数と、「他N件を表示」で開いたテーマのキー（削除済み・保管庫だけ。
+  // 通常の一覧の「他N件を表示」は、カード名と同じくそのテーマの集中表示へ切り替える）
+  const STREAM_PREVIEW = 3;
+  const expandedStreams = new Set();
+
+  try {
+    const saved = JSON.parse(localStorage.getItem(STAR_KEY) ?? '[]');
+    if (Array.isArray(saved)) starred = new Set(saved.filter((item) => typeof item === 'string'));
+  } catch { /* 壊れた保存値は空として扱う */ }
+  try {
+    const saved = JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? '[]');
+    if (Array.isArray(saved)) hiddenSources = new Set(saved.filter((item) => typeof item === 'string'));
+  } catch { /* 壊れた保存値は空として扱う */ }
+  try {
+    const saved = JSON.parse(localStorage.getItem(SHELF_DONE_KEY) ?? '[]');
+    if (Array.isArray(saved)) shelfDone = new Set(saved.filter((item) => typeof item === 'string'));
+  } catch { /* 壊れた保存値は空として扱う */ }
+  try {
+    const saved = JSON.parse(localStorage.getItem(SHELF_ADDED_KEY) ?? '[]');
+    if (Array.isArray(saved)) shelfAdded = saved.filter((item) => typeof item === 'string');
+  } catch { /* 壊れた保存値は空として扱う */ }
+  try {
+    const raw = localStorage.getItem(READ_KEY);
+    const saved = raw === null ? null : JSON.parse(raw);
+    if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+      readMarks = saved;
+      knowsReadMarks = true;
+    }
+  } catch { /* 壊れた保存値は未記録として扱う */ }
+
+  // 日付の区切り・新着判定・☆は page-list.js が正本。ここでは委譲するだけにする。
+  // 行の見た目だけはトップ専用（1行1ページ）なので、この画面側で組み立てる
+  const L = window.MyBriefsList;
+  const fmtDateTime = L.fmtDateTime;
+  const dateGroup = L.dateGroup;
+  const shortTime = L.shortTime;
+
+  const isNarrow = () => matchMedia('(max-width: 46rem)').matches;
+  // ページ単体のスター。テーマ（カード）のスターは isStreamStarred で別に見る
+  const isStarred = (page) => starred.has(page.source);
+  // 一度も開いていない、または開いたあとに元HTMLが更新されたページ
+  const isUnread = (page) => L.isUnread(page, readMarks);
+  const isNew = (page) => L.isNew(page, readMarks);
+  const pageRepository = L.pageRepository;
+  const pageStream = (page) => page.stream ?? pageRepository(page);
+  const pageStreamLabel = (page) => page.streamLabel ?? pageStream(page);
+  const streamStarId = (streamKey) => `${STREAM_STAR_PREFIX}${streamKey}`;
+  const isStreamStarValue = (value) => value.startsWith(STREAM_STAR_PREFIX);
+  const isStreamStarred = (stream) => starred.has(streamStarId(stream.key));
+
+  function isValidStarValue(value, validSources, validStreams) {
+    if (validSources.has(value)) return true;
+    return isStreamStarValue(value) && validStreams.has(value.slice(STREAM_STAR_PREFIX.length));
+  }
+
+  function saveLocalPreferences() {
+    try {
+      localStorage.setItem(STAR_KEY, JSON.stringify([...starred]));
+      localStorage.removeItem('mb_recent_pages');
+      localStorage.setItem(HIDDEN_KEY, JSON.stringify([...hiddenSources]));
+      localStorage.setItem(READ_KEY, JSON.stringify(readMarks));
+      localStorage.setItem(SHELF_DONE_KEY, JSON.stringify([...shelfDone]));
+      localStorage.setItem(SHELF_ADDED_KEY, JSON.stringify(shelfAdded));
+      knowsReadMarks = true;
+    } catch { /* noop */ }
+  }
+
+  /** そのページを「今の版で読んだ」ことにする。次に元HTMLが更新されれば再び新着に戻る */
+  function markRead(page) {
+    if (!L.markRead(page, readMarks)) return false;
+    queuePreferenceSave();
+    return true;
+  }
+
+  /** ページ操作メニューの「未読に戻す」。あとで読み直したいページを新着へ戻す */
+  function markUnread(page) {
+    if (!L.markUnread(page, readMarks)) return false;
+    queuePreferenceSave();
+    return true;
+  }
+
+  async function sha256(value) {
+    const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+    return [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  }
+
+  async function preferencesApi(options = {}) {
+    const body = options.body;
+    const headers = { ...(options.headers ?? {}) };
+    if (body) {
+      headers['content-type'] = 'application/json';
+      headers['x-amz-content-sha256'] = await sha256(body);
+    }
+    const response = await fetch(PREFERENCES_URL, {
+      cache: 'no-store',
+      ...options,
+      headers,
+    });
+    if (response.status === 401) {
+      location.href = '/login.html';
+      throw new Error('認証が必要です');
+    }
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.error ?? '表示設定の保存に失敗しました');
+    return payload;
+  }
+
+  // インボックスの印。「本人が答える番の件がある」合図に絞る。
+  // Claudeからの確認で返事待ち（waiting）の件だけを数え、自分で出した依頼と、
+  // スマホで答え終えて Mac の取り込みを待つだけの件（answered）は数えない。
+  // Mac待ちの件数はインボックスの画面の上バーとカードの表示に任せる。
+  // 失敗しても黙って見送る。印が出ないだけで、一覧の表示は妨げない。
+  async function refreshInboxDot() {
+    if (!CAN_SYNC) return;
+    try {
+      const response = await fetch('/api/reviews', { cache: 'no-store' });
+      if (!response.ok) return;
+      const payload = await response.json();
+      // 「迷った件」は急がない問い合わせなので、印は点けない（印は本人の作業が残っている合図に保つ）
+      const myTurn = (payload.items ?? []).filter((item) => item.status === 'waiting'
+        && item.source !== 'owner'
+        && !/^\[[^\]]+\]\s*【迷った件】/.test(String(item.title ?? '')));
+      $('review-dot').hidden = myTurn.length === 0;
+      renderInboxRail(myTurn);
+    } catch (error) {
+      console.warn(error);
+    }
+  }
+
+  // 承認待ちの帯。印と同じ条件（myTurn）の確認を、新しい順に1行へ並べる。
+  // どの行もインボックスへ飛ぶ。件名の先頭のリポジトリ印（[work] など）は帯では外す
+  const RAIL_KIND = { run: '承認で実行', todo: 'あなたの番' };
+  function renderInboxRail(items) {
+    const rail = $('inbox-rail');
+    const track = $('inbox-rail-track');
+    track.replaceChildren();
+    rail.hidden = items.length === 0;
+    if (!items.length) return;
+    $('inbox-rail-n').textContent = String(items.length);
+    const sorted = [...items].sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')));
+    const link = (title, meta, cls) => {
+      const a = document.createElement('a');
+      a.className = `ir-item${cls ? ` ${cls}` : ''}`;
+      a.href = '/review/index.html';
+      const t = document.createElement('span'); t.className = 'ir-t'; t.textContent = title; a.append(t);
+      if (meta) { const m = document.createElement('span'); m.className = 'ir-m'; m.textContent = meta; a.append(m); }
+      return a;
+    };
+    for (const item of sorted) {
+      const title = String(item.title ?? '').replace(/^\[[^\]]+\]\s*/, '') || '確認';
+      track.append(link(title, RAIL_KIND[item.kind] ?? '承認'));
+    }
+    track.append(link('', '', 'ir-more'));
+    fitInboxRail();
+  }
+
+  // 帯の幅に入るだけ並べ、入りきらない確認を末尾の「+N」に畳む。1件目は必ず残す
+  function fitInboxRail() {
+    const rail = $('inbox-rail');
+    if (rail.hidden) return;
+    const track = $('inbox-rail-track');
+    const more = track.querySelector('.ir-more');
+    const items = [...track.querySelectorAll('.ir-item:not(.ir-more)')];
+    items.forEach((el) => { el.hidden = false; });
+    more.hidden = true;
+    let folded = 0;
+    while (track.scrollWidth > track.clientWidth + 1 && folded < items.length - 1) {
+      folded += 1;
+      items[items.length - folded].hidden = true;
+      more.hidden = false;
+      more.querySelector('.ir-t').textContent = `+${folded}`;
+    }
+  }
+  window.addEventListener('resize', fitInboxRail, { passive: true });
+
+  async function persistPreferencesRemote() {
+    if (!CAN_SYNC) return;
+    const body = JSON.stringify({
+      starredSources: starsLoaded ? [...new Set([...starred, ...foreignStarred])] : undefined,
+      recentSources: [],
+      hiddenSources: [...hiddenSources],
+      readMarks,
+      shelfDone: [...shelfDone],
+      shelfAdded,
+    });
+    await preferencesApi({ method: 'PUT', body });
+  }
+
+  function queuePreferenceSave() {
+    saveLocalPreferences();
+    // 前回の写しで描いている間は手元にだけ残す。サーバーの値と合わせる前に送ると、
+    // もう一方の端末で付けた既読やスターを手元の古い値で上書きしかねない。最新が着いたら loadPreferences が合わせて送る
+    if (!CAN_SYNC || onBootCopy) return;
+    clearTimeout(preferenceSaveTimer);
+    preferenceSaveTimer = setTimeout(() => {
+      persistPreferencesRemote().catch((error) => console.warn(error));
+    }, 250);
+  }
+
+  function pruneReadMarks(validSources) {
+    readMarks = Object.fromEntries(
+      Object.entries(readMarks).filter(([source]) => validSources.has(source)),
+    );
+  }
+
+  // 既読の記録・マージ・書き戻し判定はすべて page-list.js が正本。ここは呼ぶだけにする
+  const seedReadMarks = () => L.seedReadMarks(allPages, readMarks);
+  const hasUnsyncedReadMarks = (remoteMarks) => L.hasUnsyncedReadMarks(readMarks, remoteMarks);
+
+  async function loadPreferences() {
+    const hadLocalReadMarks = knowsReadMarks;
+    const validSources = new Set(allPages.map((page) => page.source));
+    const validStreams = new Set(allPages.map(pageStream));
+    starred = new Set([...starred].filter((value) => isValidStarValue(value, validSources, validStreams)));
+    hiddenSources = new Set([...hiddenSources].filter((source) => validSources.has(source)));
+    pruneReadMarks(validSources);
+    pages = allPages.filter((page) => !hiddenSources.has(page.source));
+    updateTrashToggle();
+    if (!CAN_SYNC) {
+      if (!hadLocalReadMarks) seedReadMarks();
+      saveLocalPreferences();
+      return;
+    }
+    saveLocalPreferences();
+
+    const localStarred = new Set(starred);
+    const localHidden = new Set(hiddenSources);
+    let mergeLocal = false;
+    try { mergeLocal = !localStorage.getItem(LOCAL_MERGE_KEY); } catch { /* 保存できない端末では合流しない */ }
+
+    try {
+      const saved = await preferencesApi();
+      // スター・押しピンは仕事の項目から返る（個人の一覧で exists が false でも読む）
+      starred = new Set((saved.starredSources ?? [])
+        .filter((value) => isValidStarValue(value, validSources, validStreams)));
+      if (mergeLocal) for (const value of localStarred) starred.add(value);
+      foreignStarred = (saved.starredSources ?? [])
+        .filter((value) => !isValidStarValue(value, validSources, validStreams));
+      shelfDone = new Set((saved.shelfDone ?? []).filter((id) => typeof id === 'string'));
+      shelfAdded = (saved.shelfAdded ?? []).filter((key) => typeof key === 'string');
+      starsLoaded = true;
+      if (saved.exists) {
+        hiddenSources = new Set((saved.hiddenSources ?? []).filter((source) => validSources.has(source)));
+        if (mergeLocal) for (const source of localHidden) hiddenSources.add(source);
+        // 片方の端末でだけ下ろした印も失わないよう、手元と保存値を合わせる
+        // 進行中は足す・外すの両方向があるので、スターと同じく保存値を正とする
+        shelfDone = new Set((saved.shelfDone ?? []).filter((id) => typeof id === 'string'));
+        shelfAdded = (saved.shelfAdded ?? []).filter((key) => typeof key === 'string');
+        const needsPush = hasUnsyncedReadMarks(saved.readMarks);
+        readMarks = L.mergeReadMarks(readMarks, saved.readMarks ?? {});
+        pruneReadMarks(validSources);
+        // どちらにも既読の記録が無ければ、この機能を使い始めた回。全ページを既読から始める
+        const firstRun = !hadLocalReadMarks && saved.readMarks === null;
+        if (firstRun) seedReadMarks();
+        saveLocalPreferences();
+        // 書き戻しは描画を待たせない（失敗しても次の変更・次回の起動でまた送る）
+        if (needsPush || firstRun || mergeLocal) persistPreferencesRemote().catch((error) => console.warn(error));
+      } else {
+        if (!hadLocalReadMarks) seedReadMarks();
+        saveLocalPreferences();
+        persistPreferencesRemote().catch((error) => console.warn(error));
+      }
+      if (mergeLocal) {
+        try { localStorage.setItem(LOCAL_MERGE_KEY, new Date().toISOString()); } catch { /* 次回また合流するだけ */ }
+      }
+    } catch (error) {
+      console.warn(error);
+    }
+    pages = allPages.filter((page) => !hiddenSources.has(page.source));
+    updateTrashToggle();
+  }
+
+  function updateTrashToggle() {
+    trashToggle.classList.toggle('on', hiddenSources.size > 0 && !showingArchive);
+    trashLabel.textContent = showingTrash
+      ? '‹ 一覧へ戻る'
+      : `削除済み ${hiddenSources.size}件 ›`;
+    archiveToggle.classList.toggle('on', archivedCount > 0 && !showingTrash);
+    archiveLabel.textContent = showingArchive
+      ? '‹ 一覧へ戻る'
+      : `保管庫 ${archivedCount}件 ›`;
+  }
+
+  /** 保管庫の1行。押すとインボックスへ「戻して」を置き、Mac の /inbox が再 publish する */
+  function archiveRow(page) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'row archive-row';
+    button.title = page.source;
+    const title = document.createElement('div');
+    title.className = 't';
+    title.textContent = page.title;
+    const ask = document.createElement('span');
+    ask.className = 'ask';
+    ask.textContent = `${formatArchiveDate(page.date)}・戻す`;
+    button.append(title, ask);
+    button.addEventListener('click', async () => {
+      if (!confirm(`「${page.title}」を保管庫から戻すよう、Claudeとの連絡へ依頼を置きます。\n\nMac で /inbox を実行すると配信に戻ります。`)) return;
+      button.disabled = true;
+      try {
+        const response = await fetch('/api/reviews', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            title: `保管庫から戻す｜${page.title}`.slice(0, 120),
+            target: '共有くん',
+            question: `共有くんの保管庫から戻してください。\n\nnpm run revive -- ${page.slug}\n\nタイトル：${page.title}\n元ファイル：${page.source}`,
+          }),
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        ask.textContent = '依頼しました';
+      } catch (error) {
+        button.disabled = false;
+        alert('依頼を送れませんでした。電波の良いところでもう一度お試しください');
+        console.warn(error);
+      }
+    });
+    return button;
+  }
+
+  function formatArchiveDate(iso) {
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? '' : `${d.getMonth() + 1}/${d.getDate()}`;
+  }
+
+  async function savePreferencesNow() {
+    saveLocalPreferences();
+    await persistPreferencesRemote();
+  }
+
+  async function hidePage(page) {
+    if (!confirm(`「${page.title}」を共有くんの一覧から削除します。\n\n原本と発行済みURLは残り、一覧の末尾の「削除済み」から戻せます。`)) return;
+    const previousHidden = new Set(hiddenSources);
+    const previousStarred = new Set(starred);
+    hiddenSources.add(page.source);
+    starred.delete(page.source);
+    pages = allPages.filter((candidate) => !hiddenSources.has(candidate.source));
+    updateTrashToggle();
+    try {
+      await savePreferencesNow();
+      location.hash = '#/';
+    } catch (error) {
+      hiddenSources = previousHidden;
+      starred = previousStarred;
+      pages = allPages.filter((candidate) => !hiddenSources.has(candidate.source));
+      saveLocalPreferences();
+      updateTrashToggle();
+      renderHome();
+      alert(error.message);
+    }
+  }
+
+  async function restorePage(page) {
+    const previousHidden = new Set(hiddenSources);
+    const previousShowingTrash = showingTrash;
+    hiddenSources.delete(page.source);
+    pages = allPages.filter((candidate) => !hiddenSources.has(candidate.source));
+    if (hiddenSources.size === 0) showingTrash = false;
+    try {
+      await savePreferencesNow();
+    } catch (error) {
+      hiddenSources = previousHidden;
+      showingTrash = previousShowingTrash;
+      pages = allPages.filter((candidate) => !hiddenSources.has(candidate.source));
+      saveLocalPreferences();
+      alert(error.message);
+    }
+    updateTrashToggle();
+    renderHome();
+  }
+
+  function toggleStar(page) {
+    if (isStarred(page)) starred.delete(page.source);
+    else starred.add(page.source);
+    queuePreferenceSave();
+    if (current?.source === page.source) syncPageMenu();
+    renderHome();
+  }
+
+  // ☆ボタンは page-list.js が正本。トップの行もスマホのドロワーも同じものを使う
+  const starButton = (page) => L.starButton(page, { starred, onToggle: toggleStar });
+
+  function toggleStreamStar(stream) {
+    const id = streamStarId(stream.key);
+    if (starred.has(id)) starred.delete(id);
+    else starred.add(id);
+    queuePreferenceSave();
+    renderHome();
+  }
+
+  const streamStarButton = (stream) => L.starButton(
+    { source: streamStarId(stream.key), title: `${stream.label}カード` },
+    { starred, onToggle: () => toggleStreamStar(stream), isOn: isStreamStarred(stream) },
+  );
+
+  /** ページを開く */
+  function openPage(page) {
+    // iPhoneで iframe 内をスクロールすると、端末のセーフエリアが本文へ伝わらず、
+    // ステータスバーの「画面上端タップで先頭へ」も効かない。
+    // スマホでは全ページをトップレベルで開き、各ページ固有の背景と
+    // Safari 本来の単一スクロール領域をそのまま使う。
+    if (isNarrow()) {
+      // 遷移してしまうので、サーバーへの保存を待たずに手元へ書く。
+      // 取りこぼしても次回の読み込み時にマージして書き戻される
+      markRead(page);
+      location.href = new URL(page.href, location.href).toString();
+      return;
+    }
+    location.hash = `#/${page.slug}`;
+  }
+
+  /**
+   * 更新の新しい順に並んだページを、テーマ単位の塊へ束ねる。
+   * pages は manifest の時点で新しい順なので、Map の挿入順がそのまま
+   * 「最終更新の新しいテーマ順」になる。
+   */
+  function groupByStream(items) {
+    const streams = new Map();
+    for (const page of items) {
+      const key = pageStream(page);
+      if (!streams.has(key)) streams.set(key, { key, label: pageStreamLabel(page), pages: [] });
+      streams.get(key).pages.push(page);
+    }
+    return [...streams.values()];
+  }
+
+  /** 1 行 = 1 ページ。タイトル・共有マーク・更新時刻・スターだけに絞る */
+  function pageRow(page, { indented, trash = false }) {
+    const wrap = document.createElement('div');
+    wrap.className = `row-wrap${indented ? ' in' : ''}`;
+
+    // button ではなく a。⌘クリック・中クリックで別タブに開けるようにするため。
+    // 削除済みの行は開けないので、ただの div にする
+    const button = document.createElement(trash ? 'div' : 'a');
+    button.className = `row${indented ? ' in' : ''}${trash ? ' off' : ''}`;
+    button.title = page.source;   // ヘッダーを廃したので出典はツールチップで見せる
+
+    const dot = document.createElement('span');
+    const fresh = !trash && isNew(page);
+    dot.className = `dot${fresh ? ' on' : ''}`;
+    if (fresh) {
+      // 行が狭く「新着」の2文字を置けないので、太字と読み上げラベルで色以外の手がかりを残す
+      dot.setAttribute('role', 'img');
+      dot.setAttribute('aria-label', '新着');
+    }
+
+    const title = document.createElement('div');
+    title.className = 't';
+    title.textContent = page.title;
+    button.append(dot, title);
+
+    if (page.sharedHref) {
+      const mark = document.createElement('span');
+      mark.className = 'sh';
+      const isOpen = page.shareMode === 'public';
+      mark.textContent = isOpen ? '🌐' : '🔗';
+      mark.title = isOpen ? 'IP制限なしで公開中' : '社内IP限定の共有リンクあり';
+      button.append(mark);
+    }
+
+    const when = document.createElement('time');
+    when.dateTime = page.date;
+    when.textContent = shortTime(page.date);
+    when.title = `更新 ${fmtDateTime(page.date)}`;
+    button.append(when);
+
+    if (trash) {
+      const restore = document.createElement('button');
+      restore.className = 'restore';
+      restore.type = 'button';
+      restore.textContent = '戻す';
+      restore.addEventListener('click', () => restorePage(page));
+      wrap.append(button, restore);
+      return wrap;
+    }
+
+    L.bindOpen(button, page, openPage);
+    wrap.append(button, starButton(page));
+    return wrap;
+  }
+
+  /** カード見出しの「進行中へ入れる」。押すとヘッダーのチップ列へ足し、もう一度押すと外す */
+  function shelfPinButton(stream) {
+    const item = liveShelf().find((i) => i.stream === stream.key);
+    const on = Boolean(item);
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `shelf-pin${on ? ' on' : ''}`;
+    b.setAttribute('aria-pressed', String(on));
+    b.title = on ? '進行中から外す' : '進行中に入れる';
+    b.setAttribute('aria-label', `${stream.label}を${b.title}`);
+    // 押しピン（Lucide の pin と同じ形。ISC License）。☆ と同じ線の太さ・大きさ・色に揃え、入れたら青く塗る
+    b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5"/>'
+      + '<path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" class="head"/></svg>';
+    b.addEventListener('click', (event) => {
+      // 1件だけの行ではリンクの中に置くので、ページを開く動作も止める
+      event.preventDefault();
+      event.stopPropagation();
+      if (item) doneShelfItem(item);
+      else addShelfStream(stream.key);
+    });
+    return b;
+  }
+
+  /**
+   * テーマ1つぶんの塊。1件しかないテーマも見出し（テーマ名・件数・ピン・☆）を付けたカードにする。
+   * 見出しを省くと、テーマのスターやピンを付け外しする場所が無くなる（2026-11-06 に戻した）
+   */
+  function appendStream(parent, stream) {
+    const section = document.createElement('section');
+    section.className = 'theme';
+
+    const head = document.createElement('div');
+    head.className = 'th';
+    // テーマ名を押すと、そのテーマだけを1枚に広げた集中表示へ切り替える（削除済み・保管庫では押せない）
+    const name = document.createElement(showingTrash || showingArchive ? 'span' : 'button');
+    name.className = 'tname';
+    name.textContent = stream.label;
+    if (name.tagName === 'BUTTON') {
+      name.type = 'button';
+      name.classList.add('tname-btn');
+      name.title = 'このテーマだけを広げて見る';
+      name.addEventListener('click', () => enterFocus(stream.key));
+    }
+    head.append(name);
+
+    const count = document.createElement('span');
+    count.className = 'tcount';
+    count.textContent = `${stream.pages.length}件`;
+    // 更新時刻は各行に出ているので見出しには置かない（拡大表示で見出しが折り返す原因になる）
+    head.append(count, shelfPinButton(stream), streamStarButton(stream));
+    section.append(head);
+
+    // 絞り込み中は「他N件」で隠さない。探している1件が畳まれた中にいると見つけられない
+    const expanded = expandedStreams.has(stream.key) || filterText.trim() !== '' || shelfFilter !== null;
+    const shown = expanded ? stream.pages : stream.pages.slice(0, STREAM_PREVIEW);
+    for (const page of shown) section.append(pageRow(page, { indented: true }));
+
+    const hidden = stream.pages.length - shown.length;
+    if (filterText.trim() === '' && shelfFilter === null && (hidden > 0 || expanded)) {
+      const more = document.createElement('button');
+      more.className = 'more';
+      more.type = 'button';
+      more.textContent = expanded ? '折りたたむ ‹' : `他 ${hidden} 件を表示 ›`;
+      // 通常の一覧では、その場で伸ばさずカード名と同じ集中表示へ移る（入口を1つにそろえる）。
+      // 削除済み・保管庫は集中表示が無いので、従来どおりその場で開閉する
+      const canFocus = !showingTrash && !showingArchive;
+      if (!canFocus) more.setAttribute('aria-expanded', String(expanded));
+      more.addEventListener('click', () => {
+        if (canFocus) { enterFocus(stream.key); return; }
+        if (expanded) expandedStreams.delete(stream.key);
+        else expandedStreams.add(stream.key);
+        renderHome();
+      });
+      section.append(more);
+    }
+    parent.append(section);
+  }
+
+  function appendDateGroup(label, streams) {
+    if (streams.length === 0) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'dgroup';
+
+    const head = document.createElement('div');
+    head.className = 'dhead';
+    const title = document.createElement('span');
+    title.textContent = label;
+    const count = document.createElement('span');
+    count.className = 'dcount';
+    const total = streams.reduce((sum, stream) => sum + stream.pages.length, 0);
+    count.textContent = streams.length === total
+      ? `${total}件`
+      : `${streams.length}テーマ・${total}件`;
+    head.append(title, count);
+    wrap.append(head);
+
+    const body = document.createElement('div');
+    body.className = 'dbody';
+    for (const stream of streams) appendStream(body, stream);
+    wrap.append(body);
+    tilesEl.append(wrap);
+  }
+
+  /** いま並べる対象。削除済み表示か通常かを決めたうえで、検索語で絞る */
+  function visiblePages() {
+    const base = showingArchive
+      ? archivedPages
+      : showingTrash
+        ? allPages.filter((page) => hiddenSources.has(page.source))
+        : pages;
+    const needle = filterText.trim().toLowerCase();
+    if (!needle) return base;
+    return base.filter((page) => `${page.title} ${pageRepository(page)} ${page.source}`
+      .toLowerCase().includes(needle));
+  }
+
+  /** 棚の締切を「あと◯日・9/30（水）」の形にする。日付は JST の暦日で数える */
+  function shelfDueLabel(due) {
+    if (!due) return { text: '', soon: false };
+    const W = '日月火水木金土';
+    const [y, m, d] = due.split('-').map(Number);
+    const dueDay = Date.UTC(y, m - 1, d);
+    const now = new Date(Date.now() + 9 * 3600e3);
+    const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    const diff = Math.round((dueDay - today) / 86400e3);
+    const date = `${m}/${d}（${W[new Date(dueDay).getUTCDay()]}）`;
+    const rel = diff < 0 ? '昨日まで' : diff === 0 ? '今日' : diff === 1 ? '明日' : `あと${diff}日`;
+    return { text: `${rel}・${date}`, soon: diff <= 3 };
+  }
+
+  /** 棚の項目で絞り込むときのキー。テーマに紐づく項目はテーマキー、ページの無い項目は id から作る */
+  function shelfKey(item) {
+    return item.stream ?? `@item:${item.id}`;
+  }
+
+  /** 進行中から外す。台帳（shelf.yaml）の項目は下ろした印を、自分で足したテーマは足した記録を消す */
+  function doneShelfItem(item) {
+    if (item.added) shelfAdded = shelfAdded.filter((key) => key !== item.stream);
+    else shelfDone.add(item.id);
+    if (shelfFilter === shelfKey(item)) shelfFilter = null;
+    queuePreferenceSave();
+    renderHome();
+  }
+
+  /** テーマを進行中へ足す。台帳にあって下ろしていた項目なら、下ろした印を外して締切ごと戻す */
+  function addShelfStream(streamKey) {
+    // 期限を全部過ぎて画面から下りた台帳の項目は、無いものとして扱う（押しピンで足し直せる）
+    const ledger = (meta?.shelf ?? []).find((item) => item.stream === streamKey && !isExpiredLedger(item));
+    if (ledger && shelfDone.has(ledger.id)) shelfDone.delete(ledger.id);
+    else if (!ledger && !shelfAdded.includes(streamKey)) shelfAdded.push(streamKey);
+    queuePreferenceSave();
+    renderHome();
+  }
+
+  /** テーマごとの件数と最終更新。pages は新しい順なので最初に出会ったものが最新 */
+  function streamSummaries() {
+    const map = new Map();
+    for (const page of pages) {
+      const key = pageStream(page);
+      if (!map.has(key)) map.set(key, { key, label: pageStreamLabel(page), chip: page.streamChip ?? pageStreamLabel(page), count: 0, last: page.date });
+      map.get(key).count += 1;
+    }
+    return map;
+  }
+  /** JST の暦日（YYYY-MM-DD）を days 日ずらす */
+  function jstDay(days = 0) {
+    return new Date(Date.now() + 9 * 3600e3 + days * 86400e3).toISOString().slice(0, 10);
+  }
+
+  /**
+   * 期限の一覧から直近の1件を選ぶ。今日以降の最初の日、無ければ昨日の日（「昨日まで」と出す）。
+   * 選ぶのを画面側にしているので、リハーサルが過ぎた翌朝には publish し直さなくても本番の日へ繰り上がる。
+   * scripts/stream-dues.mjs の nextDue と同じ規則（scripts/test-stream-dues.mjs で突き合わせている）
+   */
+  function nextDue(dues, today = jstDay(0), yesterday = jstDay(-1)) {
+    const upcoming = dues.find((d) => d.date >= today);
+    if (upcoming) return upcoming;
+    return [...dues].reverse().find((d) => d.date === yesterday) ?? null;
+  }
+
+  /** 項目の期限。テーマに紐づく項目はテーマの dues が正本。台帳の項目か押しピンかを問わない */
+  function withDue(item) {
+    const dues = (item.stream && meta?.streamDues?.[item.stream])
+      ?? item.dues ?? (item.due ? [{ date: item.due, what: null }] : []);
+    const next = nextDue(dues);
+    return { ...item, due: next?.date ?? null, dueWhat: next?.what ?? null, hadDues: dues.length > 0 };
+  }
+
+  /** 期限を持っていたのに全部過ぎた台帳の項目 */
+  function isExpiredLedger(item) {
+    const d = withDue(item);
+    return d.hadDues && !d.due;
+  }
+
+  /** いま進行中に並ぶ項目。期限の近い順、期限の無いものは後ろ（台帳の項目 → 自分で足した順） */
+  function liveShelf() {
+    const ledger = (meta?.shelf ?? []).filter((item) => !shelfDone.has(item.id))
+      // 期限を全部過ぎた台帳の項目は、次の publish を待たずに下ろす（build でも落ちる）
+      .filter((item) => !isExpiredLedger(item))
+      .map(withDue);
+    // 台帳にあるテーマは、下ろした後も「自分で足した分」として長い見出しで復活させない
+    const onShelf = new Set((meta?.shelf ?? []).filter((item) => !isExpiredLedger(item))
+      .map((item) => item.stream).filter(Boolean));
+    const summaries = streamSummaries();
+    // 自分で足したテーマは、期限を全部過ぎても外さない（外すのは本人の操作に残す）。数字だけ消える
+    const added = shelfAdded
+      .filter((key) => !onShelf.has(key) && summaries.has(key))
+      .map((key) => {
+        const s = summaries.get(key);
+        return withDue({ id: `@added:${key}`, title: s.chip, stream: key, count: s.count, last: s.last, added: true });
+      });
+    // Array.prototype.sort は安定なので、期限の無いもの同士は元の並び（台帳 → 足した順）のまま
+    return [...ledger, ...added].sort((a, b) => {
+      if (a.due && b.due) return a.due.localeCompare(b.due);
+      if (a.due || b.due) return a.due ? -1 : 1;
+      return 0;
+    });
+  }
+
+  /**
+   * 締切をチップ用に短くする（「今日」「明日」「5日」「1ヶ月」）。3日以内は強調。
+   * 30日を超えたら月単位だけにする（切り捨て。49日＝1ヶ月）。並び順は liveShelf が日付で決めるので表示には依らない
+   */
+  function chipDue(due) {
+    if (!due) return null;
+    const [y, m, d] = due.split('-').map(Number);
+    const now = new Date(Date.now() + 9 * 3600e3);
+    const diff = Math.round((Date.UTC(y, m - 1, d)
+      - Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())) / 86400e3);
+    const text = diff < 0 ? '昨日まで' : diff === 0 ? '今日' : diff === 1 ? '明日'
+      : diff > 30 ? `${Math.floor(diff / 30)}ヶ月` : `${diff}日`;
+    return { text, soon: diff <= 3 };
+  }
+  /** 期限まで30日を超える（チップに「◯ヶ月」と出る）項目。進行中の並びでは「ほか◯件」へ畳む */
+  function isFarDue(due) {
+    return Boolean(due) && due > jstDay(30);
+  }
+
+  function chip(label, { on = false, count = null, due = null, onClick, onDone = null, link = false }) {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = `chip${on ? ' on' : ''}${link ? ' link' : ''}`;
+    el.setAttribute('aria-pressed', String(on));
+    const name = document.createElement('span');
+    name.textContent = label;
+    el.append(name);
+    const sub = due ?? (count === null ? null : { text: String(count), soon: false });
+    if (sub || link) {
+      const n = document.createElement('span');
+      n.className = `n${sub?.soon ? ' soon' : ''}`;
+      n.textContent = sub?.text ?? '';
+      el.append(n);
+    }
+    el.addEventListener('click', onClick);
+    if (onDone && on) {
+      const x = document.createElement('span');
+      x.className = 'x';
+      x.setAttribute('role', 'button');
+      x.setAttribute('aria-label', `${label}を進行中から下ろす`);
+      x.title = '進行中から下ろす（ページは消えません）';
+      x.textContent = '✕';
+      x.addEventListener('click', (event) => { event.stopPropagation(); onDone(); });
+      el.append(x);
+    }
+    return el;
+  }
+
+  function renderChips() {
+    const bar = $('chips');
+    bar.replaceChildren();
+    if (showingTrash || showingArchive) return;
+    const select = (key) => () => { shelfFilter = shelfFilter === key ? null : key; renderHome(); };
+    bar.append(chip('すべて', { on: shelfFilter === null, onClick: () => { shelfFilter = null; renderHome(); } }));
+    // チップは必ず絞り込みにする。押しただけで Slack などの外部ページへ飛ばさない。
+    // ページの無い項目（url だけの項目）も絞り込みの見出しに切り替え、飛び先は見出しのリンクから開く
+    // 期限が1ヶ月より先のものは末尾の「ほか◯件」へ畳む。期限の無いものは畳まずに出す（日付は出さない）。
+    // 畳んだ項目で絞り込み中のときは、そのチップだけは出したままにする
+    const shelf = liveShelf();
+    const far = shelf.filter((item) => isFarDue(item.due));
+    for (const item of shelf) {
+      const key = shelfKey(item);
+      if (isFarDue(item.due) && !shelfFarOpen && shelfFilter !== key) continue;
+      bar.append(chip(item.title, {
+        on: shelfFilter === key,
+        due: chipDue(item.due),
+        onClick: select(key),
+        onDone: () => doneShelfItem(item),
+      }));
+    }
+    if (far.length > 0) {
+      const more = chip(shelfFarOpen ? '畳む' : `ほか${far.length}件`, {
+        onClick: () => { shelfFarOpen = !shelfFarOpen; renderHome(); },
+      });
+      more.classList.add('chip-fold');
+      more.title = shelfFarOpen ? '1ヶ月より先の項目を畳む' : '期限が1ヶ月より先の項目を表示する';
+      bar.append(more);
+    }
+  }
+
+  /** 絞り込み中の1行。何で絞っているかと、締切・メモ・件数を本文の先頭に出す */
+  function renderFilterNote(count) {
+    const note = $('filter-note');
+    const item = liveShelf().find((i) => shelfKey(i) === shelfFilter);
+    if (!shelfFilter || showingTrash || showingArchive) { note.hidden = true; return; }
+    note.hidden = false;
+    note.replaceChildren();
+    const back = document.createElement('button');
+    back.type = 'button';
+    back.className = 'focus-back';
+    back.textContent = '‹ すべて';
+    back.title = '一覧へ戻る（Esc）';
+    back.addEventListener('click', leaveFocus);
+    note.append(back);
+    // テーマ名と件数は下のカードの見出しに出るので、ここには進行中の項目が持つ締切・メモ・リンクだけを足す。
+    // ページの無い項目（url だけの項目）はカードが出ないので、名前もここに出す
+    const parts = [];
+    if (count === 0 && item?.title) parts.push(item.title);
+    if (item?.due) parts.push(`${shelfDueLabel(item.due).text}${item.dueWhat ? ` ${item.dueWhat}` : ''}`);
+    if (item?.note) parts.push(item.note);
+    if (parts.length > 0) note.append(document.createTextNode(parts.join('・')));
+    if (item?.url) {
+      const a = document.createElement('a');
+      a.href = item.url;
+      a.target = '_blank';
+      a.rel = 'noopener';
+      a.textContent = '元のスレッド ↗';
+      if (parts.length > 0) note.append(document.createTextNode('・'));
+      note.append(a);
+    }
+  }
+
+  /** JST の暦日の見出し（11/16（月））。集中表示で日ごとに区切るのに使う */
+  // 表示する時間帯は「⋯」で切り替わるので、書式は呼ぶたびに作る
+  const focusDayFormat = () => new Intl.DateTimeFormat('ja-JP', { timeZone: L.displayTimeZone(), month: 'numeric', day: 'numeric', weekday: 'short' });
+  const focusTimeFormat = () => new Intl.DateTimeFormat('ja-JP', { timeZone: L.displayTimeZone(), hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  function focusDay(iso) {
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return '';
+    const parts = Object.fromEntries(focusDayFormat().formatToParts(date).map((p) => [p.type, p.value]));
+    return `${parts.month}/${parts.day}（${parts.weekday}）`;
+  }
+
+  /**
+   * 集中表示：選んだテーマのページを、日ごとのカードに分けて新しい順に縦へ積む。
+   * テーマ名・件数・ピン・☆はカードの外の見出しに1回だけ置き、各カードの見出しは日付にする。
+   * 列の幅を気にせず見比べられるよう、タイトルは省略せず折り返す
+   */
+  function renderFocus(items) {
+    const [stream] = groupByStream(items);
+    const wrap = document.createElement('div');
+    wrap.className = 'focus';
+
+    const head = document.createElement('div');
+    head.className = 'focus-head';
+    const name = document.createElement('h2');
+    name.className = 'tname';
+    name.textContent = stream.label;
+    const count = document.createElement('span');
+    count.className = 'tcount';
+    count.textContent = `${stream.pages.length}件`;
+    head.append(name, count, shelfPinButton(stream), streamStarButton(stream));
+    wrap.append(head);
+
+    const days = [];
+    for (const page of stream.pages) {
+      const label = focusDay(page.date);
+      if (days.at(-1)?.label === label) days.at(-1).pages.push(page);
+      else days.push({ label, pages: [page] });
+    }
+    for (const day of days) {
+      const card = document.createElement('section');
+      card.className = 'theme focus-day';
+      const th = document.createElement('div');
+      th.className = 'th';
+      const dl = document.createElement('h3');
+      dl.className = 'fday';
+      dl.textContent = day.label;
+      const dc = document.createElement('span');
+      dc.className = 'tcount';
+      dc.textContent = `${day.pages.length}件`;
+      th.append(dl, dc);
+      card.append(th);
+      for (const page of day.pages) {
+        const row = pageRow(page, { indented: false });
+        const when = row.querySelector('time');
+        if (when) when.textContent = focusTimeFormat().format(new Date(page.date));
+        card.append(row);
+      }
+      wrap.append(card);
+    }
+    tilesEl.append(wrap);
+  }
+
+  /** カード見出しのテーマ名から集中表示へ。戻ったときに元のスクロール位置へ帰れるよう覚えておく */
+  let focusReturnScroll = null;
+  function enterFocus(key) {
+    focusReturnScroll = home.scrollTop;
+    shelfFilter = key;
+    renderHome();
+    home.scrollTo({ top: 0 });
+  }
+  function leaveFocus() {
+    shelfFilter = null;
+    renderHome();
+    if (focusReturnScroll !== null) home.scrollTo({ top: focusReturnScroll });
+    focusReturnScroll = null;
+  }
+
+  // ── トップ: スター付き → 日付の区切り（中はテーマ単位の塊）
+  function renderHome() {
+    tilesEl.replaceChildren();
+    // 棚やカード見出しで選んだテーマは、無くなったり検索を始めたりしたら解除する
+    const shelfStreams = new Set(liveShelf().map(shelfKey));
+    const knownStream = shelfFilter && (shelfStreams.has(shelfFilter) || streamSummaries().has(shelfFilter));
+    if (shelfFilter && (showingTrash || showingArchive || filterText.trim() || !knownStream)) shelfFilter = null;
+    const items = shelfFilter
+      ? visiblePages().filter((page) => pageStream(page) === shelfFilter)
+      : visiblePages();
+    renderChips();
+    renderFilterNote(items.length);
+
+    if (items.length === 0) {
+      const none = document.createElement('div');
+      none.className = 'empty';
+      none.textContent = showingArchive
+        ? '保管庫のページはありません'
+        : showingTrash
+        ? '削除済みのページはありません'
+        : (filterText.trim() ? `「${filterText.trim()}」に当てはまるページはありません` : 'ページがありません');
+      tilesEl.append(none);
+      return;
+    }
+
+    if (showingArchive) {
+      const wrap = document.createElement('div');
+      wrap.className = 'dgroup';
+      const head = document.createElement('div');
+      head.className = 'dhead';
+      const title = document.createElement('span');
+      title.textContent = '保管庫（更新から30日で配信を止めたページ）';
+      const count = document.createElement('span');
+      count.className = 'dcount';
+      count.textContent = `${items.length}件`;
+      head.append(title, count);
+      const body = document.createElement('div');
+      body.className = 'dbody';
+      for (const page of items) {
+        const solo = document.createElement('section');
+        solo.className = 'solo';
+        const rowWrap = document.createElement('div');
+        rowWrap.className = 'row-wrap';
+        rowWrap.append(archiveRow(page));
+        solo.append(rowWrap);
+        body.append(solo);
+      }
+      wrap.append(head, body);
+      tilesEl.append(wrap);
+      return;
+    }
+
+    if (showingTrash) {
+      const wrap = document.createElement('div');
+      wrap.className = 'dgroup';
+      const head = document.createElement('div');
+      head.className = 'dhead';
+      const title = document.createElement('span');
+      title.textContent = '削除済み';
+      const count = document.createElement('span');
+      count.className = 'dcount';
+      count.textContent = `${items.length}件`;
+      head.append(title, count);
+      const body = document.createElement('div');
+      body.className = 'dbody';
+      for (const page of items) {
+        const solo = document.createElement('section');
+        solo.className = 'solo';
+        solo.append(pageRow(page, { indented: false, trash: true }));
+        body.append(solo);
+      }
+      wrap.append(head, body);
+      tilesEl.append(wrap);
+      return;
+    }
+
+    // テーマを1つ選んでいる間は、スターや日付の区切りで割らず、そのテーマを1枚に広げて並べる
+    if (shelfFilter) {
+      renderFocus(items);
+      return;
+    }
+
+    // スターは一覧の先頭の段に固定する（2026-09-26 にチップから戻した）。進行中はヘッダーのチップ
+    const pinnedStreams = [];
+    const rest = [];
+    for (const stream of groupByStream(items)) {
+      if (isStreamStarred(stream)) {
+        pinnedStreams.push(stream);
+        continue;
+      }
+      const pinnedPages = stream.pages.filter(isStarred);
+      if (pinnedPages.length > 0) pinnedStreams.push({ ...stream, pages: pinnedPages });
+      rest.push(...stream.pages.filter((page) => !isStarred(page)));
+    }
+    if (pinnedStreams.length > 0) appendDateGroup('スター', pinnedStreams);
+
+    // テーマは最終更新日で区切りが決まる。今日1件でも触ったテーマは、
+    // 過去の版を引き連れて「今日」へ上がってくる
+    const groups = [];
+    for (const stream of groupByStream(rest)) {
+      const label = dateGroup(stream.pages[0].date);
+      const last = groups.at(-1);
+      if (last?.label === label) last.streams.push(stream);
+      else groups.push({ label, streams: [stream] });
+    }
+    for (const group of groups) appendDateGroup(group.label, group.streams);
+  }
+
+  function loadFrame(url) {
+    const view = frame.contentWindow;
+    if (!view) {
+      frame.src = url;
+      return;
+    }
+    try {
+      view.location.replace(url);
+    } catch {
+      frame.src = url;
+    }
+  }
+
+  function select(slug) {
+    current = pages.find((p) => p.slug === slug) ?? null;
+    document.body.classList.toggle('page-open', Boolean(current));
+    document.body.classList.remove('page-controls-hidden');
+    closePagePopovers();
+    syncPageMenu();
+
+    if (!current) {
+      frame.hidden = true;
+      frame.removeAttribute('src');
+      renderHome();
+      home.classList.add('on');
+      document.title = APP_NAME;
+    } else {
+      home.classList.remove('on');
+      frame.hidden = false;
+      loadFrame(frameUrl(current.href));
+      document.title = `${current.title} — ${APP_NAME}`;
+      // ブックマークやURL直打ちで開いた場合もここを通るので、未読解除はまとめてここで行う
+      markRead(current);
+    }
+  }
+
+  async function signShare(payload) {
+    if (!shareSigningKey) throw new Error('共有URLの署名鍵を取得できませんでした');
+    const key = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(shareSigningKey),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign'],
+    );
+    const bytes = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload));
+    return [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  }
+
+  async function buildTimedShareUrl(page, mode, days) {
+    const expiresAt = Math.floor(Date.now() / 1000) + days * 24 * 60 * 60;
+    const signature = await signShare(`${mode}:${expiresAt}:${page.slug}`);
+    const href = `s/${mode}/${expiresAt}/${signature}/${page.slug}/index.html`;
+    return { url: new URL(href, `${SHARE_ORIGIN}/`).toString(), expiresAt };
+  }
+
+  function setPageControlsHidden(hidden) {
+    if (!pageMenu.hidden || !pageSharePanel.hidden || !pageShareToast.hidden) hidden = false;
+    document.body.classList.toggle('page-controls-hidden', hidden);
+  }
+
+  function closePagePopovers() {
+    pageMenu.hidden = true;
+    pageSharePanel.hidden = true;
+    pageShareToast.hidden = true;
+    pagePopoverDismiss.hidden = true;
+    pageMore.setAttribute('aria-expanded', 'false');
+    clearTimeout(shareToastTimer);
+  }
+
+  function syncPageMenu() {
+    const on = Boolean(current && isStarred(current));
+    pageStar.disabled = !current;
+    pageStar.classList.toggle('starred', on);
+    pageStar.querySelector('span').textContent = on ? 'スターを外す' : 'スターを付ける';
+    // 開いた時点で既読になるので、押せるのは「いま開いているページがある」ときだけ
+    pageUnread.disabled = !current;
+  }
+
+  function watchFrameScroll() {
+    const frameWindow = frame.contentWindow;
+    if (!frameWindow) return;
+    let lastY;
+    try {
+      lastY = frameWindow.scrollY;
+    } catch {
+      return; // 閲覧面（別オリジン）のページはスクロールを読めない。上のボタンは出したままにする
+    }
+    frameWindow.addEventListener('scroll', () => {
+      const nextY = frameWindow.scrollY;
+      if (nextY <= 24 || nextY < lastY - 6) setPageControlsHidden(false);
+      else if (nextY > lastY + 6) setPageControlsHidden(true);
+      lastY = nextY;
+    }, { passive: true });
+  }
+
+  function refreshApp() {
+    document.body.classList.add('refreshing');
+    location.reload();
+  }
+
+  // ── 検索。ふだんは虫めがねだけを置き、押したときだけ入力欄へ広げる ──
+  const searchInput = $('q');
+  function setSearching(open) {
+    document.body.classList.toggle('searching', open);
+    searchToggle.setAttribute('aria-expanded', String(open));
+    searchToggle.setAttribute('aria-label', open ? '検索を閉じる' : '検索する');
+    // 閉じている間は Tab の巡回から外し、虫めがね自体を押させる
+    searchInput.tabIndex = open ? 0 : -1;
+    if (open) searchInput.focus();
+  }
+  function applyFilter(value) {
+    filterText = value;
+    document.body.classList.toggle('has-query', value.trim() !== '');
+    renderHome();
+  }
+  function closeSearch() {
+    if (searchInput.value !== '') {
+      searchInput.value = '';
+      applyFilter('');
+    }
+    setSearching(false);
+    searchInput.blur();
+  }
+  searchToggle.addEventListener('click', () => {
+    if (document.body.classList.contains('searching')) closeSearch();
+    else setSearching(true);
+  });
+  searchClear.addEventListener('click', () => {
+    searchInput.value = '';
+    applyFilter('');
+    searchInput.focus();
+  });
+  searchInput.addEventListener('input', (event) => applyFilter(event.target.value));
+  searchInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeSearch();
+  });
+  // 語を入れないまま外れたときだけ畳む。入力済みなら結果を見ながら触れるよう開いておく
+  searchInput.addEventListener('blur', () => {
+    if (searchInput.value.trim() === '') setSearching(false);
+  });
+  // 「/」ですぐ検索へ。文字を打ちに行くとき以外は邪魔をしない
+  addEventListener('keydown', (event) => {
+    if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (document.body.classList.contains('page-open')) return;
+    const tag = event.target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    event.preventDefault();
+    setSearching(true);
+  });
+
+  // テーマの集中表示は Esc で一覧へ戻る（ページを開いている間・文字入力中・メニューが開いている間は触らない）
+  addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !shelfFilter || event.defaultPrevented) return;
+    if (document.body.classList.contains('page-open')) return;
+    const tag = event.target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (!acctMenu.hidden) return;
+    leaveFocus();
+  });
+
+  // 名前を押したらトップへ戻る
+  $('brand').addEventListener('click', () => {
+    if (location.hash && location.hash !== '#/') location.hash = '#/';
+    else home.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+  $('home-btn').addEventListener('click', () => { location.hash = '#/'; });
+  $('review').addEventListener('click', () => { location.href = '/review/index.html'; });
+  // メモはインスタンスの持ち主のもの。個人アドレスで見ている一覧（仕事用の共有くんの /me/）からは書かせない
+  $('memo').hidden = IS_ME;
+  $('memo').addEventListener('click', () => { location.href = '/memo/index.html'; });
+  refresh.addEventListener('click', refreshApp);
+  pageRefresh.addEventListener('click', refreshApp);
+  pageMore.addEventListener('click', () => {
+    const willOpen = pageMenu.hidden && pageSharePanel.hidden;
+    closePagePopovers();
+    if (!willOpen) return;
+    syncPageMenu();
+    pageMenu.hidden = false;
+    pagePopoverDismiss.hidden = false;
+    pageMore.setAttribute('aria-expanded', 'true');
+    setPageControlsHidden(false);
+  });
+  pageStar.addEventListener('click', () => {
+    if (!current) return;
+    toggleStar(current);
+    closePagePopovers();
+  });
+  pageUnread.addEventListener('click', () => {
+    const page = current;
+    closePagePopovers();
+    if (!markUnread(page)) return;
+    // ここに留まると、再読み込みやページを開き直した拍子にまた既読へ倒れる。
+    // 一覧へ戻して、黄色い「新着」に戻ったことをその場で見せる
+    location.hash = '#/';
+  });
+  pageShare.addEventListener('click', () => {
+    pageMenu.hidden = true;
+    pageSharePanel.hidden = false;
+    pageShareToast.hidden = true;
+    pagePopoverDismiss.hidden = false;
+    pageMore.setAttribute('aria-expanded', 'true');
+  });
+  pageDelete.addEventListener('click', () => {
+    closePagePopovers();
+    if (current) hidePage(current);
+  });
+  pageShareIssue.addEventListener('click', async () => {
+    const page = current;
+    if (!page) return;
+    const mode = $('page-share-scope').value;
+    const days = Number($('page-share-days').value);
+    if (!Number.isInteger(days) || days < 1 || days > 30) return;
+    if (
+      mode === 'p' &&
+      !confirm(`「${page.title}」をIP制限なしで${days}日間共有します。よろしいですか？`)
+    ) return;
+
+    pageShareIssue.disabled = true;
+    pageShareIssue.textContent = '発行中…';
+    let generatedUrl = '';
+    try {
+      const { url, expiresAt } = await buildTimedShareUrl(page, mode, days);
+      generatedUrl = url;
+      await navigator.clipboard.writeText(url);
+      const expires = new Date(expiresAt * 1000).toLocaleString('ja-JP', {
+        timeZone: L.displayTimeZone(), month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
+      });
+      pageSharePanel.hidden = true;
+      pageMore.setAttribute('aria-expanded', 'false');
+      pageShareToast.querySelector('.toast-meta').textContent = `${expires}まで有効`;
+      pageShareToast.hidden = false;
+      pagePopoverDismiss.hidden = false;
+      clearTimeout(shareToastTimer);
+      shareToastTimer = setTimeout(closePagePopovers, 2500);
+    } catch (error) {
+      console.error(error);
+      pageShareIssue.textContent = generatedUrl ? 'URLを表示しました' : '発行できませんでした';
+      if (generatedUrl) prompt('このURLをコピーしてください', generatedUrl);
+    } finally {
+      pageShareIssue.disabled = false;
+      pageShareIssue.textContent = '発行してコピー';
+    }
+  });
+  trashToggle.addEventListener('click', () => {
+    showingTrash = !showingTrash;
+    updateTrashToggle();
+    renderHome();
+  });
+  archiveToggle.addEventListener('click', async () => {
+    if (!showingArchive) {
+      archiveLabel.textContent = '保管庫を読み込み中…';
+      try {
+        await loadArchive();
+      } catch (error) {
+        console.warn(error);
+        updateTrashToggle();
+        return;
+      }
+    }
+    showingArchive = !showingArchive;
+    updateTrashToggle();
+    renderHome();
+  });
+  frame.addEventListener('load', watchFrameScroll);
+  pagePopoverDismiss.addEventListener('pointerdown', closePagePopovers);
+  document.addEventListener('pointerdown', (event) => {
+    if ($('page-actions').contains(event.target) || event.target === pagePopoverDismiss) return;
+    closePagePopovers();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    if (pageMenu.hidden && pageSharePanel.hidden && pageShareToast.hidden) return;
+    event.preventDefault();
+    closePagePopovers();
+  });
+
+  addEventListener('hashchange', () => select(location.hash.replace(/^#\//, '')));
+
+  // ── アカウントの切り替え（PC・スマホ共通） ──
+  // 右上のアイコンを押すと、ログイン中のメールアドレスが並ぶ（関所の /session.json が返す）。
+  // 別のアドレスを選ぶと /switch/<アカウント> へ進み、関所が見る側を Cookie に書いてトップへ戻す
+  const acctBtn = $('acct-btn'), acctMenu = $('acct-menu');
+  const CHECK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
+  const PLUS_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+
+  function renderAccountMenu(accounts) {
+    const head = document.createElement('p');
+    head.className = 'acct-head';
+    head.textContent = 'ログイン中のアカウント';
+    const items = accounts.map((account) => {
+      const current = account.id === ACCOUNT;
+      const item = document.createElement(current ? 'button' : 'a');
+      item.className = `acct-item${current ? ' current' : ''}`;
+      item.setAttribute('role', 'menuitem');
+      if (current) {
+        item.type = 'button';
+        item.addEventListener('click', () => setAccountMenu(false));
+      } else {
+        item.href = `/switch/${account.id}`;
+      }
+      item.innerHTML = `<span class="acct-email"></span>${CHECK_ICON}`;
+      item.querySelector('.acct-email').textContent = account.email;
+      return item;
+    });
+    // ログインしていない側へも入れるように。アドレスは入れず、ログイン画面で選んでもらう
+    const add = document.createElement('a');
+    add.className = 'acct-item acct-add';
+    add.setAttribute('role', 'menuitem');
+    add.href = '/auth/login?return=%2F';
+    add.innerHTML = `${PLUS_ICON}<span>別のアカウントでログイン</span>`;
+    $('acct-list').replaceChildren(head, ...items, add);
+  }
+
+  function setAccountMenu(open) {
+    acctMenu.hidden = !open;
+    acctBtn.setAttribute('aria-expanded', String(open));
+  }
+
+  async function refreshAccountMenu() {
+    if (!CAN_SYNC) return;
+    try {
+      const response = await fetch('/session.json', { cache: 'no-store' });
+      if (response.ok) renderAccountMenu((await response.json()).accounts ?? []);
+    } catch (error) {
+      console.warn(error);
+    }
+  }
+
+  // ── 表示する時間帯の切り替え（出張中だけ使う）。一覧・集中表示・共有の期限の時刻がすべて切り替わる ──
+  const tzToggle = $('tz-toggle');
+  function renderTimeZoneToggle() {
+    const away = L.displayTimeZone() !== 'Asia/Tokyo';
+    tzToggle.setAttribute('aria-checked', String(away));
+    $('tz-toggle-label').textContent = away ? '日本時間に戻す（いまはラスベガス時間）' : 'ラスベガス時間で表示';
+    document.body.classList.toggle('tz-away', away);
+  }
+  tzToggle.addEventListener('click', () => {
+    L.setDisplayTimeZone(L.displayTimeZone() === 'Asia/Tokyo' ? 'America/Los_Angeles' : 'Asia/Tokyo');
+    renderTimeZoneToggle();
+    setAccountMenu(false);
+    renderHome();
+  });
+  renderTimeZoneToggle();
+
+  renderAccountMenu([]);
+  acctBtn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    setAccountMenu(acctMenu.hidden);
+  });
+  document.addEventListener('pointerdown', (event) => {
+    if (!acctMenu.hidden && !$('acct').contains(event.target)) setAccountMenu(false);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !acctMenu.hidden) setAccountMenu(false);
+  });
+
+  // インボックスで答えて戻る、他のアプリから切り替えて戻る、ホーム画面のPWAを開き直す——
+  // どれも一覧を読み込み直さずに前面へ戻るので、印だけ取り直す
+  addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') refreshInboxDot();
+  });
+
+  // 起動は「手元の写しで先に描き、裏で最新を取って描き直す」。
+  // 一覧（list.json）とスター・既読の取得を順に待ってから描くと、スマホでは開いてから並ぶまで数秒かかる（2026-11-15）。
+  // 写しは前回取れた一覧をこのページ専用のキャッシュに置いたもの。スター・既読は localStorage の手元の値で描く。
+  // 写しで描くときは本人設定を書き換えない（古い一覧を基準に、新しいページのスターや既読を落とさないため）。
+  const BOOT_CACHE = 'kyoyukun-boot-v1';
+  const LIST_URL = `/list.json?account=${ACCOUNT}`;
+  let bootRendered = false;
+
+  function applyList(data) {
+    meta = data;
+    allPages = data.pages ?? [];
+    archivedCount = Number(data.archivedCount ?? data.archived?.length ?? 0);
+  }
+
+  // 描き直しで読んでいた位置が飛ばないよう、スクロール位置を保つ
+  function rerenderKeepingScroll() {
+    const y = scrollY;
+    select(location.hash.replace(/^#\//, ''));
+    if (y > 0) scrollTo(0, y);
+  }
+
+  async function readBootCopy() {
+    try {
+      const cached = await (await caches.open(BOOT_CACHE)).match(LIST_URL);
+      return cached ? await cached.json() : null;
+    } catch {
+      return null; // Cache API が使えない端末（プライベートブラウズなど）は、従来どおり最新を待って描く
+    }
+  }
+
+  function saveBootCopy(text) {
+    caches.open(BOOT_CACHE)
+      .then((cache) => cache.put(LIST_URL, new Response(text, { headers: { 'content-type': 'application/json' } })))
+      .catch(() => { /* 写しが残らないだけ。次回は最新を待って描く */ });
+  }
+
+  // 閲覧面を分けたインスタンスでは、ページの写しは閲覧面の SW が持つ。閲覧面の SW が同期するには閲覧用 Cookie（8時間）が
+  // 生きている必要があり、一覧を開いただけでは同期が走らない。そこで一覧が読めたら、見えない枠で最新のページを
+  // 管理面の /pages/ 経由で1つ開く（関所が Cookie を作り直し、ページの mobile-page-shell.js が SW に同期を頼む）。
+  // 開くたびに走らせると回線を食うので、20分に1回まで
+  const WARM_KEY = 'kyoyukun-offline-warm-at';
+  function warmContentOffline() {
+    if (!CONTENT_ORIGIN || !navigator.onLine || !('serviceWorker' in navigator)) return;
+    try {
+      if (Date.now() - Number(localStorage.getItem(WARM_KEY) || 0) < 20 * 60 * 1000) return;
+      localStorage.setItem(WARM_KEY, String(Date.now()));
+    } catch { /* localStorage が使えなくても同期は試す */ }
+    const newest = [...pages].sort((a, b) => String(b.date).localeCompare(String(a.date)))[0];
+    if (!newest?.slug) return;
+    const warm = document.createElement('iframe');
+    warm.setAttribute('aria-hidden', 'true');
+    warm.tabIndex = -1;
+    warm.style.cssText = 'position:absolute;width:1px;height:1px;left:-9999px;top:0;border:0;visibility:hidden';
+    warm.src = `/pages/${newest.slug}/`;
+    document.body.append(warm);
+    // 同期は SW の中で続く。枠は頃合いで外す
+    setTimeout(() => warm.remove(), 90 * 1000);
+  }
+
+  const latest = Promise.all([
+    // 両方にログインしているPCで、画面と一覧が別々の側にならないよう、この画面の側を名指しする
+    fetch(LIST_URL, { cache: 'no-store' }).then(async (r) => {
+      if (!r.ok) throw new Error(`list.json ${r.status}`);
+      const text = await r.text();
+      return { data: JSON.parse(text), text };
+    }),
+    fetch('/share-config.json', { cache: 'no-store' }).then((r) => r.json()),
+  ]);
+
+  readBootCopy().then((copy) => {
+    // 最新が先に着いていたら写しは使わない
+    if (!copy || bootRendered || meta) return;
+    applyList(copy);
+    pages = allPages.filter((page) => !hiddenSources.has(page.source));
+    updateTrashToggle();
+    bootRendered = true;
+    onBootCopy = true;
+    select(location.hash.replace(/^#\//, ''));
+  });
+
+  latest
+    .then(async ([{ data, text }, shareConfig]) => {
+      shareSigningKey = shareConfig.shareSigningKey ?? '';
+      applyList(data);
+      saveBootCopy(text);
+      // 保管庫を開いたまま描き直すなら、行も取り直す（件数と行がずれないように）
+      if (showingArchive) {
+        archiveLoading = null;
+        await loadArchive().catch((error) => console.warn(error));
+      }
+      await loadPreferences();
+      onBootCopy = false;
+      if (bootRendered) rerenderKeepingScroll();
+      else select(location.hash.replace(/^#\//, ''));
+      bootRendered = true;
+      refreshInboxDot();
+      refreshAccountMenu();
+      warmContentOffline();
+    })
+    .catch((err) => {
+      if (!bootRendered) tilesEl.textContent = '一覧の読み込みに失敗しました';
+      console.error(err);
+    });
+})();
+</script>
+</body>
+</html>

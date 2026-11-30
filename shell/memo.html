@@ -1,0 +1,1168 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<!-- ⚠️ black-translucent へ戻さないこと。iOS 26 の Liquid Glass は、ホーム画面Webアプリで
+     「本文がステータスバーの背面まで描画されている」とき、そのセーフエリアへ
+     プログレッシブぼかしを敷く（下へ 35〜40pt 伸びる）。CSS にも meta にも opt-out は無い。
+     共有くんは上端が濃い青のベタなので、ぼかしと同時にかかる白味で
+     「常にスクロール中みたいに青がぼやける」状態になっていた。
+     default にすると本文がステータスバーの下から始まり、その帯は theme-color で塗られる。
+     env(safe-area-inset-top) は 0 になるが、全箇所 env(..., 0px) 経由なので素直に畳まれる。 -->
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<title>一時置き場｜HTML共有くん</title>
+<link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="theme-color" content="#0a4695">
+<style>
+:root {
+  /* 上バーの配色。ブランドの青を保ったまま、右下へ向かって白へ抜ける。
+     白のにじみは中心を右下の外へ置いてあるので、上端の色には触れない */
+  --bar-glow: radial-gradient(135% 220% at 104% 142%,
+    rgba(255, 255, 255, .82) 0%,
+    rgba(150, 226, 250, .52) 28%,
+    rgba(1, 182, 236, 0) 64%);
+  /* 画面上端に接する色。theme-color と html の背景もこれに合わせること。
+     トップ（shell/index.html）と同じ値にする。ここがずれると、トップから
+     インボックスへ移った瞬間に Dynamic Island の色だけ変わって継ぎはぎに見える */
+  --safe-top: #0a4695;
+  /* Dynamic Island / ステータスバーの高さ。env() を直に書かず変数へ通しておくと、
+     PCのブラウザでも値を差し込んで iPhone の見え方を再現できる（検証用） */
+  --safe-top-inset: env(safe-area-inset-top, 0px);
+  /* 上のバーと本文で共有する左右の余白。ここ1か所だけを直せば全部そろう */
+  --gutter: clamp(1.15rem, 3vw, 2.75rem);
+  /* 上のバー・本文・下端で共有する最大幅。カード3段（23rem×3＋段間1.25rem×2＝71.5rem）に
+     左右の余白（最大2.75rem×2）を足した実寸。ここを削ると3段目が出なくなる */
+  --shell-w: 77rem;
+  --blue-deep: #0e0d6a;
+  --blue: #0a4695;
+  --blue-mid: #0862aa;
+  --blue-bright: #0aa0dc;
+  --blue-soft: #eaf2fb;
+  --blue-line: #cfe0f2;
+  --blue-grad: linear-gradient(135deg, #0e0d6a 0%, #0a4695 45%, #0862aa 68%, #01b6ec 100%);
+  --ink: #1a1a1f;
+  --sub: #45454d;
+  --mut: #6b6b73;
+  --line: #e5e5ea;
+  --soft: #f6f7f9;
+  --gold: #f0b21f;
+  --gold-deep: #8a5a00;
+  --gold-soft: #fdf3d2;
+  --white: #fff;
+  --success: #176b42;
+  --success-soft: #e8f6ef;
+  --danger: #a42828;
+}
+* { box-sizing: border-box; }
+html { background: var(--soft); }
+body {
+  margin: 0;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  color: var(--ink);
+  background: var(--soft);
+  font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+button, input { font: inherit; }
+button { -webkit-tap-highlight-color: transparent; }
+/* ── 上のバー。戻る・現在地・件数・更新を1行に収める（トップと同じ作り）───
+   スクロールしても留まるので、下まで読んでから戻れる */
+.topbar {
+  position: sticky; top: 0; z-index: 12;
+  /* セーフエリアぶんも自分の背景で塗る。ここを本文側へ押し出すと、上端だけ
+     別の色（html の背景）が覗いて継ぎはぎになる */
+  padding-top: var(--safe-top-inset);
+  color: var(--white);
+  /* PCは横に長いので斜めのまま。右下へ向かって白へ抜ける */
+  background:
+    var(--bar-glow),
+    linear-gradient(115deg, #0e0d6a 0%, #0a4695 40%, #0862aa 70%, #0aa0dc 100%);
+  box-shadow: 0 6px 20px rgba(14, 13, 106, .16);
+}
+.topbar-inner {
+  width: min(var(--shell-w), 100%); margin: 0 auto;
+  height: 3.4rem;
+  padding-right: max(var(--gutter), env(safe-area-inset-right));
+  padding-left: max(var(--gutter), env(safe-area-inset-left));
+  display: flex; align-items: center; gap: .55rem;
+}
+.brand {
+  flex: none;
+  margin-left: -.5rem; padding: .35rem .55rem;
+  display: inline-flex; align-items: center; gap: .45rem;
+  border: 0; border-radius: .6rem; background: transparent; color: var(--white);
+  font: inherit; font-size: .95rem; font-weight: 700; letter-spacing: .04em;
+  text-decoration: none; cursor: pointer; transition: background .16s ease;
+}
+.brand:hover { background: rgba(255, 255, 255, .16); }
+.brand:active { background: rgba(255, 255, 255, .24); }
+.brand svg {
+  width: 1.1rem; height: 1.1rem; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round; opacity: .85;
+}
+.brand-meta {
+  flex: 1; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: .74rem; color: rgba(255, 255, 255, .7);
+  font-variant-numeric: tabular-nums;
+}
+.topbar-actions { flex: none; margin-left: auto; display: flex; align-items: center; gap: .4rem; }
+/* 右上はトップと同じく枠も面も付けず記号だけ。押したときだけ淡く光らせる */
+.tb-btn {
+  width: 2.4rem; height: 2.4rem; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 0; border-radius: 999px;
+  background: transparent; color: var(--white);
+  font: inherit; cursor: pointer;
+  transition: background .18s ease;
+}
+.tb-btn:hover { background: rgba(255, 255, 255, .16); }
+.tb-btn:active { transform: scale(.97); }
+.tb-btn:disabled { opacity: .55; cursor: default; }
+.tb-btn svg {
+  width: 1.15rem; height: 1.15rem; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+main, footer { width: min(var(--shell-w), 100%); margin: 0 auto; }
+main {
+  flex: 1;
+  padding: 1.1rem max(var(--gutter), env(safe-area-inset-right))
+           calc(2rem + env(safe-area-inset-bottom))
+           max(var(--gutter), env(safe-area-inset-left));
+  background: var(--soft);
+}
+/* 見出しはトップの日付の区切り（今日 ──── 件数）と同じ作り。色の付いた札にしない */
+.section-head {
+  display: flex; align-items: center; gap: .75rem;
+  margin: .5rem 0 .85rem; color: var(--blue-deep); font-size: .82rem; font-weight: 700; letter-spacing: .05em;
+}
+.section-head::after { content: ""; order: 2; flex: 1; height: 1px; background: var(--blue-line); }
+.section-head.later { margin-top: 2.2rem; }
+.count {
+  order: 3; padding: .12rem .55rem; border-radius: 999px;
+  color: var(--sub); background: var(--white); border: 1px solid var(--line);
+  font-size: .7rem; font-weight: 700; letter-spacing: 0; font-variant-numeric: tabular-nums;
+}
+/* ── 依頼の投稿欄。出先で思いついたことをすぐ打てるよう、開く操作を挟まず常設する ── */
+.compose {
+  margin: 0 0 1.1rem; padding: .85rem .95rem .85rem;
+  border: 1px solid rgba(14, 13, 106, .07); border-radius: 1.1rem;
+  background: var(--white); box-shadow: 0 1px 2px rgba(26, 26, 31, .04), 0 6px 18px rgba(14, 13, 106, .045);
+  transition: border-color .18s ease, box-shadow .18s ease;
+}
+.compose:focus-within { border-color: rgba(10, 160, 220, .55); box-shadow: 0 0 0 4px rgba(10, 160, 220, .12), 0 10px 26px rgba(14, 13, 106, .07); }
+.compose textarea {
+  display: block; width: 100%; min-height: 3.6rem; resize: vertical;
+  border: 0; border-radius: .5rem; padding: .2rem .15rem;
+  /* font-size は継承任せにせず明示する。トップ（index.html）は body が 15px なので、
+     同じ書き方をあちらへ移すと 15px になり iOS Safari が拡大する */
+  color: var(--ink); background: var(--white); font: inherit; font-size: 16px; line-height: 1.6;
+}
+.compose textarea:focus { outline: none; }
+.compose textarea::placeholder, .compose-target::placeholder { color: #9a9aa3; }
+/* プロジェクト名は任意。固定の選択肢を持たず、過去に打った値を候補に出すだけなので、
+   案件が増えても手入れが要らない。自由入力もできるプルダウンとして、入力欄＋▼＋候補リストを
+   自前で持つ（datalist はiOS Safariだと▼が出ず、候補があること自体に気づけない） */
+.compose-target-wrap { position: relative; margin-top: .6rem; padding-top: .6rem; border-top: 1px solid var(--line); }
+/* ⚠️ font-size は 16px（1rem）を下回らせない。iOS Safari は 16px 未満の入力欄に
+   フォーカスすると、読めるようにページごと勝手に拡大する（戻すにはピンチ操作が要る）。
+   補助的な欄なので小さくしたくなるが、小ささは padding で作る
+   （2026-08-20、プロジェクト名欄だけ .86rem で拡大が起きていた） */
+.compose-target {
+  display: block; width: 100%;
+  border: 1px solid transparent; border-radius: .65rem;
+  padding: .45rem 2.5rem .45rem .7rem;
+  color: var(--ink); background: var(--soft); font: inherit; font-size: 16px;
+}
+.compose-target:focus { outline: none; border-color: var(--blue-bright); background: var(--white); }
+/* 送るボタンの見た目（青い塗り・影・押したときの縮み）は `.compose-actions button` に閉じ込めてある。
+   `.compose button` と広く書くと、▼と候補のボタンにも影と縮みが漏れ、候補が1行ずつ浮いたカードに
+   見え、▼は押した瞬間に位置がずれる（2026-11-12、スマホで「デザインがおかしい」と指摘） */
+.compose .target-open {
+  position: absolute; right: .3rem; top: calc(50% + .3rem); transform: translateY(-50%);
+  width: 2rem; height: 2rem; min-height: 0; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  border: 0; border-radius: .5rem; background: transparent; color: var(--mut);
+  font: inherit; font-weight: 400; cursor: pointer;
+}
+/* display:flex は hidden 属性より強いので、履歴が無いときに消えるよう明示する */
+.compose .target-open[hidden] { display: none; }
+.compose .target-open:hover { background: var(--soft); color: var(--sub); }
+.compose .target-open svg {
+  width: .8rem; height: .8rem;
+  fill: none; stroke: currentColor; stroke-width: 2;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.target-list {
+  position: absolute; left: 0; right: 0; top: calc(100% + .3rem); z-index: 20;
+  max-height: 12rem; overflow-y: auto; margin: 0; padding: .25rem; list-style: none;
+  border: 1px solid var(--line); border-radius: .65rem; background: var(--white);
+  box-shadow: 0 8px 24px rgba(26, 26, 31, .14);
+}
+.target-list[hidden] { display: none; }
+.target-list li { margin: 0; }
+.compose .target-option {
+  display: block; width: 100%; min-height: 2.4rem; padding: .45rem .7rem;
+  border: 0; border-radius: .5rem; background: transparent;
+  color: var(--ink); font: inherit; font-size: 16px; font-weight: 400;
+  text-align: left; cursor: pointer;
+}
+.compose .target-option:hover { background: var(--soft); }
+/* 依頼カードに出すプロジェクト名。指定なしの依頼には出さない（未指定が既定なので、
+   毎回「おまかせ」と書くとカードが賑やかになるだけで情報が増えない） */
+.target-badge {
+  display: inline-block; min-width: 0; margin: 0; padding: .18rem .62rem;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  border-radius: 999px; background: var(--blue-soft); color: var(--blue-deep);
+  font-size: .72rem; font-weight: 700;
+}
+/* ルーチンのカードの種類。承認したら何が起きるかを、ボタンを押す前に見せる */
+.kind-badge {
+  flex: none; display: inline-block; margin: 0; padding: .18rem .62rem; white-space: nowrap;
+  border-radius: 999px; font-size: .72rem; font-weight: 700;
+  background: var(--blue-soft); color: var(--blue-deep);
+}
+.kind-badge.todo { background: #fff1d6; color: #7a4a00; }
+.compose-actions { display: flex; align-items: center; gap: .6rem; margin-top: .6rem; }
+.compose-hint { margin: -.55rem .3rem 1.1rem; color: var(--mut); font-size: .72rem; line-height: 1.5; }
+#memo-save { margin-left: auto; }
+/* 貼る・画像は塗らない控えめなボタン、置くだけを青く塗る。スマホ幅では3つで行を埋める。
+   テーマの塗り（.compose-actions button:not(.attach-btn)）から外すため attach-btn も付ける */
+.compose-actions .sub-btn {
+  color: var(--blue); background: var(--white); box-shadow: none;
+  border: 1px solid var(--blue-line); padding: .55rem .8rem;
+}
+.compose-actions .sub-btn.has { color: var(--white); background: var(--blue-mid); border-color: var(--blue-mid); }
+@media (max-width: 46rem) {
+  .compose-actions .sub-btn { flex: 1 1 0; justify-content: center; white-space: nowrap; }
+  .compose-actions #memo-save { flex: 1.2 1 0; justify-content: center; margin-left: 0; }
+}
+.attach-input { display: none; }
+.attach-strip { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .6rem; }
+.attach-strip[hidden] { display: none; }
+.attach-thumb { position: relative; width: 3.6rem; height: 3.6rem; border-radius: .6rem; overflow: hidden; background: var(--soft); border: 1px solid var(--line); }
+.attach-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.attach-thumb button {
+  position: absolute; top: .15rem; right: .15rem; width: 1.35rem; height: 1.35rem; padding: 0;
+  border: 0; border-radius: 999px; background: rgba(21, 21, 26, .62); color: var(--white);
+  font-size: .8rem; line-height: 1; cursor: pointer;
+}
+/* カードの画像。押すとその1枚をクリップボードへ写す */
+.memo-images { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr)); gap: .45rem; margin-top: .2rem; }
+.memo-images button {
+  position: relative; display: block; width: 100%; aspect-ratio: 1; padding: 0; overflow: hidden;
+  border: 1px solid var(--line); border-radius: .7rem; background: var(--soft); cursor: pointer;
+}
+.memo-images img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.memo-images .gone { display: flex; align-items: center; justify-content: center; height: 100%; color: var(--mut); font-size: .7rem; }
+.memo-text + .memo-images { margin-top: .6rem; }
+.memo-more { margin: .35rem 0 0; color: var(--mut); font-size: .72rem; }
+.icon-btn.keep.on { color: var(--blue); }
+.icon-btn.keep.on:hover { background: transparent; color: var(--blue-deep); }
+/* 残した栞は周りを塗らず、栞そのものを塗る（線だけ＝残していない、中まで塗る＝残した） */
+.icon-btn.keep.on svg { fill: currentColor; }
+.icon-btn.keep.pop svg { animation: keep-pop .36s cubic-bezier(.3, 1.6, .5, 1); }
+@keyframes keep-pop { 0% { transform: scale(.6); } 60% { transform: scale(1.25); } 100% { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .icon-btn.keep.pop svg { animation: none; } }
+.compose-actions button {
+  flex: none; min-height: 2.6rem; padding: .55rem 1.15rem;
+  display: inline-flex; align-items: center; gap: .4rem;
+  border: 0; border-radius: .75rem; color: var(--white); background: var(--blue);
+  box-shadow: 0 6px 16px rgba(10, 70, 149, .2);
+  font-weight: 700; letter-spacing: .02em; cursor: pointer;
+  transition: filter .16s ease, transform .1s ease;
+}
+.compose-actions button:hover { filter: brightness(1.08); }
+.compose-actions button:active { transform: scale(.985); }
+.compose-actions button svg {
+  width: .95rem; height: .95rem;
+  fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+}
+.compose-actions button:disabled { opacity: .55; cursor: default; }
+/* 高さのばらつくカードを隙間なく詰めるための多段組み。ダッシュボード（.dbody）と同じ
+   作り・同じ寸法にそろえてある。段数ではなく列幅で指定しているので、画面幅に
+   そのまま追従して最大3段まで自動で増える。Grid だと行の高さが一番背の高いカードに
+   引っ張られて隙間だらけになるため、こちらを選んでいる */
+.cards { columns: 23rem 3; column-gap: 1.25rem; }
+/* トップのテーマのカードと同じ白い面・角丸・影。状態を辺の色の帯で示さない
+   （上辺や左端だけに色を付けるカードは、AIが作った画面に見える定番の型） */
+.card {
+  position: relative;
+  margin-bottom: 1rem; padding: 1rem 1.15rem 1.05rem;
+  border: 1px solid rgba(14, 13, 106, .07); border-radius: 1.1rem;
+  background: var(--white);
+  box-shadow: 0 1px 2px rgba(26, 26, 31, .04), 0 6px 18px rgba(14, 13, 106, .045);
+  transition: box-shadow .2s ease, border-color .2s ease;
+  /* カードが段をまたいで割れると、質問文と承認ボタンが別の段に分かれてしまう */
+  break-inside: avoid; -webkit-column-break-inside: avoid;
+}
+@media (hover: hover) {
+  .card:hover { border-color: rgba(14, 13, 106, .12); box-shadow: 0 1px 2px rgba(26, 26, 31, .04), 0 14px 34px rgba(14, 13, 106, .09); }
+}
+.meta { display: flex; align-items: center; gap: .5rem; min-height: 2rem; margin-bottom: .45rem; }
+.meta .time { margin-left: auto; }
+/* 返事を待っている確認は、トップの未読と同じ小さな丸で示す */
+.card.waiting:not(.request) .meta::before {
+  content: ""; flex: none; width: .42rem; height: .42rem; border-radius: 50%;
+  background: var(--blue-bright); box-shadow: 0 0 0 3px rgba(10, 160, 220, .15);
+}
+.title {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--sub); font-size: .76rem; font-weight: 700; letter-spacing: .02em;
+}
+.headline { margin: 0 0 .35rem; color: var(--ink, #10213a); font-size: 1rem; font-weight: 800; line-height: 1.45; }
+.time { flex: none; color: var(--mut); font-size: .7rem; font-variant-numeric: tabular-nums; }
+/* カード右上の小さな記号ボタン（コピー・削除）。枠を付けず、触れたときだけ面を出す */
+.icon-btn {
+  flex: none; width: 2rem; height: 2rem; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 0; border-radius: .6rem; background: transparent; color: var(--mut);
+  cursor: pointer; transition: background .16s ease, color .16s ease;
+}
+.icon-btn:hover { background: var(--soft); color: var(--ink); }
+.icon-btn:active { transform: scale(.94); }
+.icon-btn:disabled { opacity: .55; cursor: default; }
+.icon-btn svg {
+  width: 1rem; height: 1rem;
+  fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.icon-btn.done { color: var(--success); background: var(--success-soft); }
+/* 削除は1回目で文字の札へ変わり、もう一度押すと消える。指が当たっただけで消さない */
+.icon-btn.armed {
+  width: auto; padding: 0 .65rem; border-radius: 999px;
+  color: var(--gold-deep); background: var(--gold-soft);
+  font-size: .72rem; font-weight: 700; white-space: nowrap;
+}
+/* 本文の囲み。長いものは数行で止め、下端を背景へ溶かしてカードの背丈をそろえる。
+   畳む高さは「質問＋推奨」がひと目で入る程度。超えたときだけ .clamped が付く */
+.body { position: relative; }
+.body.clamped {
+  max-height: 10.5rem; overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent 100%);
+          mask-image: linear-gradient(to bottom, #000 55%, transparent 100%);
+}
+.more {
+  display: inline-flex; align-items: center; gap: .3rem;
+  margin: .35rem 0 0 -.5rem; padding: .3rem .5rem;
+  border: 0; border-radius: .5rem; background: transparent; color: var(--blue);
+  font-size: .76rem; font-weight: 700; cursor: pointer;
+}
+/* display を指定しているので、hidden 属性だけでは消えない */
+.more[hidden] { display: none; }
+.more:hover { background: var(--blue-soft); }
+.more svg {
+  width: .8rem; height: .8rem; transition: transform .2s ease;
+  fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round;
+}
+.more[aria-expanded="true"] svg { transform: rotate(180deg); }
+.question { margin: 0; font-size: .97rem; line-height: 1.7; letter-spacing: .01em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.context { margin: .55rem 0 0; color: var(--sub); font-size: .83rem; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.context a, .question a { color: var(--blue-mid); text-underline-offset: .15em; }
+.recommendation {
+  margin: .75rem 0 0; padding: .7rem .85rem; border-radius: .8rem;
+  color: var(--sub); background: var(--soft); font-size: .83rem; line-height: 1.6;
+}
+.recommendation .label {
+  display: block; margin-bottom: .15rem;
+  color: var(--blue); font-size: .68rem; font-weight: 700; letter-spacing: .06em;
+}
+/* 承認を1行占有させ、その下にコメント欄と送るを置く。3段組みだと段幅が23remしかなく、
+   承認・入力・送るを横一列にすると入力欄が指1本ぶんしか残らない。段数が変わっても
+   同じ形にしておけば、スマホとPCで操作の形が食い違わない */
+.actions { display: grid; grid-template-columns: 1fr auto; gap: .45rem; margin-top: .9rem; }
+.approve { grid-column: 1 / -1; }
+.approve, .send {
+  min-height: 2.75rem; border: 0; border-radius: .75rem; padding: .6rem .95rem;
+  color: var(--white); cursor: pointer; font-weight: 700; letter-spacing: .02em;
+  transition: filter .16s ease, transform .1s ease;
+}
+.approve:hover, .send:hover { filter: brightness(1.08); }
+.approve:active, .send:active { transform: scale(.985); }
+.approve { background: var(--blue); box-shadow: 0 6px 16px rgba(10, 70, 149, .2); }
+.send { background: var(--ink); }
+.actions input {
+  min-width: 0; min-height: 2.75rem; width: 100%;
+  border: 1px solid transparent; border-radius: .75rem; padding: .6rem .8rem;
+  color: var(--ink); background: var(--soft); font-size: 16px;
+  transition: background .16s ease, border-color .16s ease;
+}
+.actions input:focus { outline: none; border-color: var(--blue-bright); background: var(--white); box-shadow: 0 0 0 3px rgba(10, 160, 220, .15); }
+.actions button:disabled { opacity: .55; cursor: default; }
+.reply {
+  margin: .7rem 0 0; padding: .65rem .85rem; border-radius: .8rem;
+  color: var(--ink); background: var(--blue-soft); font-size: .84rem; line-height: 1.6; white-space: pre-wrap;
+}
+/* 依頼カードでは本文の直後に来るので、自分で上の余白を持つ
+   （確認カードでは間に状況・推奨が挟まるため、これが無くても目立たなかった） */
+.waiting-mac {
+  display: inline-flex; align-items: center; gap: .4rem;
+  margin-top: .75rem; color: var(--mut); font-size: .72rem; font-weight: 600;
+}
+.waiting-mac::before {
+  content: ""; width: .4rem; height: .4rem; border-radius: 50%;
+  background: var(--gold); box-shadow: 0 0 0 3px rgba(240, 178, 31, .18);
+}
+/* 「ありません」の1枚だけは段に押し込めず、幅いっぱいの中央に置く */
+.empty {
+  padding: 2.3rem .8rem; text-align: center; color: var(--mut); font-size: .9rem;
+  column-span: all;
+}
+.history { margin-top: 1.4rem; }
+.history details { border-top: 1px solid var(--line); padding-top: .9rem; }
+.history summary {
+  display: inline-flex; align-items: center; gap: .4rem; padding: .35rem .7rem; border-radius: 999px;
+  color: var(--sub); cursor: pointer; font-size: .78rem; font-weight: 600; list-style: none;
+}
+.history summary::-webkit-details-marker { display: none; }
+.history summary::before { content: "›"; display: inline-block; font-size: 1rem; line-height: 1; transition: transform .2s ease; }
+.history details[open] summary::before { transform: rotate(90deg); }
+.history summary:hover { background: var(--white); }
+.history .cards { margin-top: .7rem; opacity: .82; }
+footer {
+  padding: 0 max(var(--gutter), env(safe-area-inset-right))
+           calc(1rem + env(safe-area-inset-bottom))
+           max(var(--gutter), env(safe-area-inset-left));
+  text-align: center;
+  background: var(--soft);
+}
+#pair-button { border: 0; color: var(--mut); background: transparent; font-size: .75rem; cursor: pointer; }
+.pairing {
+  width: min(28rem, calc(100% - 2rem)); padding: 0; border: 0; border-radius: .9rem;
+  box-shadow: 0 20px 60px rgba(14,13,106,.22);
+}
+.pairing::backdrop { background: rgba(14,13,45,.55); }
+.pair-body { padding: 1.1rem; }
+.pair-body h2 { margin: 0 0 .45rem; font-size: 1.1rem; }
+.pair-body p { margin: .35rem 0; color: var(--sub); font-size: .83rem; line-height: 1.55; }
+#pair-code {
+  margin: 1rem 0; padding: .75rem; border-radius: .65rem;
+  color: var(--blue-deep); background: var(--blue-soft); font-size: 1.45rem; font-weight: 800;
+  letter-spacing: .12em; text-align: center;
+}
+.pair-close { width: 100%; min-height: 2.7rem; border: 0; border-radius: .6rem; color: var(--white); background: var(--blue); }
+#toast {
+  /* 一覧の上に重ねて出す（fixed）。並びの中に置くと、出るたびに一覧が押し下げられる。
+     上バー（3.4rem）の下端に揃えて浮かせる */
+  position: fixed; left: 50%; top: calc(var(--safe-top-inset) + 4rem); z-index: 40;
+  width: max-content; max-width: min(26rem, calc(100vw - 2rem)); box-sizing: border-box;
+  padding: .65rem 1.25rem; border-radius: 1.4rem; color: var(--white); background: rgba(21, 21, 26, .92);
+  box-shadow: 0 10px 28px rgba(10, 30, 60, .28);
+  font-size: .8rem; line-height: 1.45; text-align: center; pointer-events: none;
+  opacity: 0; transform: translate(-50%, -.6rem); visibility: hidden;
+  transition: opacity .18s ease, transform .22s ease, visibility 0s linear .22s;
+}
+#toast.on { opacity: 1; transform: translate(-50%, 0); visibility: visible; transition: opacity .18s ease, transform .22s ease; }
+#toast b { display: block; font-size: .85rem; }
+#toast span { display: block; opacity: .85; }
+/* ブレークポイントはトップ（index.html）と同じ 46rem。ここがずれると、
+   タブレット幅で片方だけスマホ表示になって作りが食い違う */
+@media (max-width: 46rem) {
+  html, body {
+    background: var(--safe-top);
+    overflow-x: clip;
+    overscroll-behavior-x: none;
+  }
+  /* Dynamic Island の周りは、幅いっぱい同じ色にする。
+     上端に接する色は theme-color・html の背景・PWAのステータスバーからも決まるが、
+     どれも単色しか置けない。一方 135deg の斜めグラデを細い帯へ敷くと、
+     上端だけで色が左端から右端まで一気に進む（左は濃紺・右は水色）。
+     この「左右で変わる上端」と「単色しか置けない外側」は原理的に一致しないので
+     継ぎはぎに見える。だから縦方向のグラデへ組み替え、斜めのニュアンスは
+     上端まで届かない放射グラデ（右下が中心）で足している。トップと同じ作り */
+  .topbar {
+    background:
+      var(--bar-glow),
+      linear-gradient(
+        to bottom,
+        var(--safe-top) 0,
+        var(--safe-top) calc(var(--safe-top-inset) + .2rem),
+        /* ⚠️ 中間点を % で置かない。% はバー全体（セーフエリア込み）に対する割合なので、
+           ホーム画面Webアプリのように上端の余白が59pxある状態では、単色の終わり(.2rem)と
+           58%がほぼ重なり、2pxで色が急変して「Dynamic Islandだけ別の島」に見える。
+           Safariのタブは余白が小さいので再現せず、PWAでだけ出る（2026-08-13 実機で再現）。
+           セーフエリアの下から測った実寸で置けば、どちらでも同じなだらかさになる */
+        #0862aa calc(var(--safe-top-inset) + 1.9rem),
+        #0aa0dc calc(var(--safe-top-inset) + 3.2rem)
+      );
+  }
+  .topbar-inner { height: 3.2rem; gap: .35rem; }
+  .card { padding: .9rem; }
+  /* カードに「質問＋コメント欄＋承認」が入る最小幅を切ると使えなくなるので 1 段で固定する
+     （ダッシュボードの .dbody と同じ扱い） */
+  .cards { columns: 1; }
+}
+/* ── 一時置き場（ここから下は一時置き場専用。上はインボックスと同じ作り）──
+   貼る速さを優先する。入力欄を常設し、テキストはまず端末へ書いてから送るので、
+   電波が無くても「置く」がすぐ終わる（画像つきは電波が要る） */
+.compose textarea#memo-text { min-height: 7.5rem; }
+.memo-state {
+  display: inline-flex; align-items: center; gap: .35rem;
+  color: var(--mut); font-size: .7rem; font-weight: 600; white-space: nowrap;
+}
+.memo-state.pending { color: var(--gold-deep); }
+.memo-state.pending::before {
+  content: ""; width: .4rem; height: .4rem; border-radius: 50%;
+  background: var(--gold); box-shadow: 0 0 0 3px rgba(240, 178, 31, .18);
+}
+.memo-text { margin: 0; font-size: .97rem; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.memo-text a { color: var(--blue-mid); text-underline-offset: .15em; }
+.memo-edit textarea {
+  display: block; width: 100%; min-height: 7rem; resize: vertical;
+  border: 1px solid var(--blue-bright); border-radius: .65rem; padding: .55rem .65rem;
+  color: var(--ink); background: var(--white); font: inherit; font-size: 16px; line-height: 1.6;
+}
+.memo-edit textarea:focus { outline: none; box-shadow: 0 0 0 3px rgba(10, 160, 220, .15); }
+.memo-edit-actions { display: flex; justify-content: flex-end; gap: .45rem; margin-top: .55rem; }
+.memo-edit-actions button {
+  min-height: 2.5rem; padding: .5rem 1rem; border: 0; border-radius: .7rem;
+  font-weight: 700; cursor: pointer;
+}
+.memo-edit-actions .save { color: var(--white); background: var(--blue); }
+.memo-edit-actions .cancel { color: var(--sub); background: var(--soft); }
+.notice {
+  margin: 0 0 1rem; padding: .7rem .9rem; border-radius: .8rem;
+  color: var(--gold-deep); background: var(--gold-soft); font-size: .82rem; line-height: 1.55;
+}
+.notice[hidden] { display: none; }
+.notice a { color: inherit; font-weight: 700; }
+.footer-hint { margin: 0; color: var(--mut); font-size: .72rem; line-height: 1.6; }
+</style>
+<script src="/pull-to-refresh.js" defer></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="/" title="共有くんへ戻る">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5.2 8.2 12l6.8 6.8"/></svg>
+      <span class="label">一時置き場</span>
+    </a>
+    <span class="brand-meta" id="summary">読み込み中</span>
+    <div class="topbar-actions">
+      <button class="tb-btn" id="refresh" type="button" aria-label="一覧を更新" title="一覧を更新">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6v5h-5M19 11a7 7 0 1 0 .2 5"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <div id="toast" role="status"></div>
+  <p class="notice" id="login-notice" hidden>ログインが切れています。書いたテキストは端末に残っています。<a id="login-link" href="/auth/login?return=%2Fmemo%2Findex.html">ログインし直す</a>と送ります。</p>
+
+  <form class="compose" id="compose">
+    <textarea id="memo-text" placeholder="貼る・書く" aria-label="一時置き場に置くテキスト" autofocus></textarea>
+    <div class="attach-strip" id="attach-strip" hidden></div>
+    <div class="compose-actions">
+      <button class="sub-btn attach-btn" type="button" id="paste-btn" aria-label="クリップボードから貼る">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="4.5" width="12" height="16" rx="2.4"/><path d="M9.5 4.5V3.8c0-.5.4-.8.8-.8h3.4c.5 0 .8.3.8.8v.7M9 11h6M9 14.5h4"/></svg>貼る
+      </button>
+      <button class="sub-btn attach-btn" type="button" id="attach-btn" aria-label="画像を選ぶ">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M20.5 16l-5-5-7.5 8"/></svg><span id="attach-label">画像</span>
+      </button>
+      <input class="attach-input" id="attach-input" type="file" accept="image/*" multiple>
+      <button type="submit" id="memo-save">置く<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v11M7 11l5 5 5-5M5 19.5h14"/></svg></button>
+    </div>
+  </form>
+  <p class="compose-hint" id="compose-hint">置いた物は7日で消えます。Macで開いてコピーして使います。</p>
+
+  <div class="section-head"><span>置いた物</span><span class="count" id="memo-count">0件</span></div>
+  <div class="cards" id="memo-cards"></div>
+</main>
+
+<footer><p class="footer-hint">残したい物は「残す」を押すと、7日で消えなくなり、Mac が自動でリポジトリの memo/ へ Markdown で入れます。</p></footer>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const textField = $('memo-text');
+  const cardsEl = $('memo-cards');
+  // 端末に置くもの。送る前の操作（outbox）、最後に読めた一覧（cache）、書きかけ（draft）。
+  // どれも読み書きが失敗してよいように包む（プライベートブラウズでは例外になる）。
+  // 画像は端末に積めないので、画像つきの物は電波があるときにその場で送る
+  const OUTBOX_KEY = 'mb_memo_outbox';
+  const CACHE_KEY = 'mb_memo_cache';
+  const DRAFT_KEY = 'mb_memo_draft';
+  const readStore = (key, fallback) => {
+    try {
+      const value = JSON.parse(localStorage.getItem(key) ?? 'null');
+      return value ?? fallback;
+    } catch {
+      return fallback;
+    }
+  };
+  const writeStore = (key, value) => {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* 保存できなくても画面は動かす */ }
+  };
+
+  let outbox = readStore(OUTBOX_KEY, []);
+  let serverItems = readStore(CACHE_KEY, { items: [] }).items ?? [];
+  let online = navigator.onLine;
+  let needLogin = false;
+  let flushing = false;
+  let busy = false;
+  const editing = new Map();
+
+  const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[char]);
+  const linkify = (value) => escapeHtml(value).replace(
+    /https?:\/\/[^\s<>"'）」、&]+/g,
+    (url) => `<a href="${url}" target="_blank" rel="noopener">${url}</a>`,
+  );
+
+  // 一覧の上に重ねて出す通知。detail を渡すと2行目に小さく添える
+  function toast(message, detail = '') {
+    const el = $('toast');
+    el.innerHTML = detail ? `<b>${escapeHtml(message)}</b><span>${escapeHtml(detail)}</span>` : escapeHtml(message);
+    el.classList.add('on');
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => el.classList.remove('on'), detail ? 3000 : 2200);
+  }
+
+  // 一覧の時刻は JST の「11/8(土) 21:03」。今日・昨日だけ言葉にする
+  const WEEK = ['日', '月', '火', '水', '木', '金', '土'];
+  function stamp(value) {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    const jst = new Date(date.getTime() + 9 * 3600_000);
+    const today = new Date(Date.now() + 9 * 3600_000);
+    const dayKey = (d) => d.toISOString().slice(0, 10);
+    const yesterday = new Date(today.getTime() - 86_400_000);
+    const hm = jst.toISOString().slice(11, 16);
+    if (dayKey(jst) === dayKey(today)) return `今日 ${hm}`;
+    if (dayKey(jst) === dayKey(yesterday)) return `昨日 ${hm}`;
+    return `${jst.getUTCMonth() + 1}/${jst.getUTCDate()}(${WEEK[jst.getUTCDay()]}) ${hm}`;
+  }
+
+  // ID は端末で決める（UTCの時刻＋乱数）。並べ替えにもそのまま使え、送り直しても重ならない
+  function newId(date) {
+    const time = date.toISOString().replace(/[-:]/g, '').slice(0, 15);
+    const random = Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => (b % 36).toString(36)).join('');
+    return `${time}Z-${random}`;
+  }
+
+  async function sha256(value) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  }
+
+  async function api(path, options = {}) {
+    const headers = options.body
+      ? { 'content-type': 'application/json', 'x-amz-content-sha256': await sha256(options.body) }
+      : {};
+    const response = await fetch(`/api${path}`, { cache: 'no-store', ...options, headers });
+    const body = await response.json().catch(() => ({}));
+    return { status: response.status, ok: response.ok, body };
+  }
+
+  /** サーバーの一覧に、まだ送れていない操作を重ねたもの。新しい順 */
+  function viewItems() {
+    const byId = new Map(serverItems.map((item) => [item.id, { ...item, pending: false }]));
+    for (const op of outbox) {
+      if (op.op === 'delete') byId.delete(op.id);
+      else {
+        const base = byId.get(op.id) ?? {};
+        byId.set(op.id, {
+          ...base, id: op.id, createdAt: op.createdAt, pending: true,
+          ...('text' in op ? { text: op.text, truncated: false, textLength: op.text.length } : {}),
+          ...('keep' in op ? { keep: op.keep } : {}),
+        });
+      }
+    }
+    return [...byId.values()].sort((a, b) => String(b.id).localeCompare(String(a.id)));
+  }
+
+  function renderSummary(count) {
+    const parts = [`${count}件`];
+    if (outbox.length) parts.push(`未送信 ${outbox.length}`);
+    if (!online) parts.push('オフライン');
+    $('summary').textContent = parts.join('・');
+    $('login-notice').hidden = !needLogin;
+  }
+
+  const CARD_PREVIEW_CHARS = 280;
+  const ICON_COPY = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="8.5" width="11" height="11" rx="2.4"/><path d="M15.5 8.5V6.9a2.4 2.4 0 0 0-2.4-2.4H6.9a2.4 2.4 0 0 0-2.4 2.4v6.2a2.4 2.4 0 0 0 2.4 2.4h1.6"/></svg>';
+  const ICON_EDIT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 19.5h4l10-10-4-4-10 10z"/><path d="m13.5 6.5 4 4"/></svg>';
+  const ICON_TRASH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 7h15M9.5 7V5.2c0-.4.3-.7.7-.7h3.6c.4 0 .7.3.7.7V7M6.5 7l.8 11.3c.1.7.6 1.2 1.3 1.2h6.8c.7 0 1.2-.5 1.3-1.2L17.5 7"/></svg>';
+  const ICON_KEEP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5h10v15l-5-3.6-5 3.6z"/></svg>';
+
+  /** 長い物は一覧に先頭だけが来るので、コピー・書き直しの前に全文を読み直す */
+  async function fullText(item) {
+    if (!item.truncated) return item.text ?? '';
+    const result = await api(`/memos/${encodeURIComponent(item.id)}`);
+    if (!result.ok) throw new Error(result.body.error ?? '全文を読めませんでした');
+    return result.body.item.text ?? '';
+  }
+
+  // Safari は await の後に書き込むとクリップボードを拒むので、中身を Promise のまま ClipboardItem へ渡す
+  async function copyBlob(type, blobPromise) {
+    if (navigator.clipboard?.write && window.ClipboardItem) {
+      await navigator.clipboard.write([new ClipboardItem({ [type]: blobPromise })]);
+      return true;
+    }
+    return false;
+  }
+
+  async function copyText(textPromise) {
+    try {
+      if (await copyBlob('text/plain', Promise.resolve(textPromise).then((t) => new Blob([t], { type: 'text/plain' })))) return true;
+    } catch { /* 下の経路へ */ }
+    const text = await textPromise;
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.cssText = 'position:absolute;left:-9999px;top:0;font-size:16px';
+      document.body.append(area);
+      area.select();
+      const ok = document.execCommand('copy');
+      area.remove();
+      return ok;
+    }
+  }
+
+  /** 置いた JPEG を PNG に描き直してクリップボードへ（ブラウザがクリップボードへ書ける画像は PNG だけ） */
+  async function imageAsPng(url) {
+    const response = await fetch(url, { mode: 'cors', cache: 'no-store' });
+    if (!response.ok) throw new Error('画像を読めませんでした');
+    const image = await createImageBitmap(await response.blob());
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    canvas.getContext('2d').drawImage(image, 0, 0);
+    image.close?.();
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    if (!blob) throw new Error('画像を変換できませんでした');
+    return blob;
+  }
+
+  function daysLeft(item) {
+    if (!item.expiresOn) return '';
+    const days = Math.ceil((Date.parse(item.expiresOn) - Date.now()) / 86_400_000);
+    return days <= 1 ? '今日か明日で消える' : `あと${days}日で消える`;
+  }
+
+  function stateLabel(item) {
+    if (item.pending) return '<span class="memo-state pending">端末に保存（未送信）</span>';
+    if (item.keep) {
+      return item.importedAt && item.importedAt === item.updatedAt
+        ? '<span class="memo-state">残す・取り込み済み</span>'
+        : '<span class="memo-state">残す・取り込み待ち</span>';
+    }
+    return `<span class="memo-state">${escapeHtml(daysLeft(item))}</span>`;
+  }
+
+  let popKeep = null; // 押した直後の1回だけ栞を弾ませる
+
+  function memoCard(item) {
+    const card = document.createElement('article');
+    card.className = 'card';
+    const hasText = Boolean(String(item.text ?? '').trim());
+    card.innerHTML = `
+      <div class="meta">
+        <span class="time">${escapeHtml(stamp(item.createdAt))}</span>
+        ${stateLabel(item)}
+        <span style="margin-left:auto;display:flex;gap:.15rem">
+          ${hasText ? `<button class="icon-btn copy" type="button" aria-label="テキストをコピー" title="テキストをコピー">${ICON_COPY}</button>` : ''}
+          <button class="icon-btn keep${item.keep ? ' on' : ''}${item.id === popKeep ? ' pop' : ''}" type="button" aria-pressed="${item.keep ? 'true' : 'false'}" aria-label="残す" title="${item.keep ? '残すのをやめる' : '残す（Macでリポジトリへ取り込む）'}">${ICON_KEEP}</button>
+          ${hasText ? `<button class="icon-btn edit" type="button" aria-label="書き直す" title="書き直す">${ICON_EDIT}</button>` : ''}
+          <button class="icon-btn delete" type="button" aria-label="消す" title="消す">${ICON_TRASH}</button>
+        </span>
+      </div>`;
+    card.querySelector('.meta .time').style.marginLeft = '0';
+    if (editing.has(item.id)) {
+      const box = document.createElement('div');
+      box.className = 'memo-edit';
+      box.innerHTML = '<textarea aria-label="テキストを書き直す"></textarea><div class="memo-edit-actions"><button class="cancel" type="button">やめる</button><button class="save" type="button">保存</button></div>';
+      const area = box.querySelector('textarea');
+      area.value = editing.get(item.id);
+      box.querySelector('.cancel').addEventListener('click', () => { editing.delete(item.id); render(); });
+      box.querySelector('.save').addEventListener('click', () => {
+        const text = area.value;
+        if (!text.trim() && !item.images?.length) { toast('空のままは保存できません'); return; }
+        editing.delete(item.id);
+        queue({ op: 'put', id: item.id, text, createdAt: item.createdAt });
+      });
+      card.append(box);
+      setTimeout(() => area.focus(), 0);
+    } else if (hasText) {
+      const text = document.createElement('p');
+      text.className = 'memo-text';
+      // 文字起こしのような長い物は、カードには先頭だけを見せる（全文はコピー・書き直しで取る）
+      const long = String(item.text).length > CARD_PREVIEW_CHARS || item.truncated;
+      text.innerHTML = linkify(long ? `${String(item.text).slice(0, CARD_PREVIEW_CHARS)}…` : item.text);
+      card.append(text);
+      if (long) {
+        const more = document.createElement('p');
+        more.className = 'memo-more';
+        more.textContent = `全${Number(item.textLength ?? item.text.length).toLocaleString()}字。コピーすると全文が入ります`;
+        card.append(more);
+      }
+    }
+    if (item.images?.length) {
+      const grid = document.createElement('div');
+      grid.className = 'memo-images';
+      for (const [index, image] of item.images.entries()) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.setAttribute('aria-label', `画像${index + 1}をコピー`);
+        button.title = 'この画像をコピー';
+        if (image.url) {
+          const img = document.createElement('img');
+          img.src = image.url;
+          img.alt = '';
+          img.loading = 'lazy';
+          // 署名付きURLの期限が切れていたら、一覧を読み直して新しいURLにする
+          img.addEventListener('error', () => { button.innerHTML = '<span class="gone">読み直してください</span>'; }, { once: true });
+          button.append(img);
+        }
+        button.addEventListener('click', async () => {
+          try {
+            const ok = await copyBlob('image/png', imageAsPng(image.url));
+            toast(ok ? '画像をコピーしました' : 'このブラウザでは画像をコピーできません。長押しで保存してください');
+          } catch {
+            toast('画像をコピーできませんでした。読み直してから試してください');
+          }
+        });
+        grid.append(button);
+      }
+      card.append(grid);
+    }
+    card.querySelector('.copy')?.addEventListener('click', async () => {
+      try {
+        toast((await copyText(fullText(item))) ? 'コピーしました' : 'コピーできませんでした');
+      } catch (error) {
+        toast(error.message || 'コピーできませんでした');
+      }
+    });
+    card.querySelector('.keep').addEventListener('click', () => {
+      const keep = !item.keep;
+      popKeep = item.id;
+      queue({ op: 'put', id: item.id, keep, createdAt: item.createdAt });
+      popKeep = null;
+      toast(keep ? '残しました' : '残すのをやめました',
+        keep ? '7日で消えず、Mac の memo/ へ自動で入ります' : '置いてから7日で消えます');
+    });
+    card.querySelector('.edit')?.addEventListener('click', async () => {
+      try {
+        editing.set(item.id, await fullText(item));
+        render();
+      } catch (error) {
+        toast(error.message);
+      }
+    });
+    // 消すのは2回押し。1回目で「もう一度押すと消す」に変わる（インボックスと同じ作法）
+    const del = card.querySelector('.delete');
+    del.addEventListener('click', () => {
+      if (!del.classList.contains('armed')) {
+        del.classList.add('armed');
+        del.textContent = 'もう一度で消す';
+        setTimeout(() => {
+          if (!del.isConnected) return;
+          del.classList.remove('armed');
+          del.innerHTML = ICON_TRASH;
+        }, 3000);
+        return;
+      }
+      queue({ op: 'delete', id: item.id, createdAt: item.createdAt });
+    });
+    return card;
+  }
+
+  function render() {
+    const items = viewItems();
+    $('memo-count').textContent = `${items.length}件`;
+    renderSummary(items.length);
+    if (!items.length) {
+      cardsEl.innerHTML = '<p class="empty">まだ何も置いていません</p>';
+      return;
+    }
+    cardsEl.replaceChildren(...items.map(memoCard));
+  }
+
+  /** 操作をまず端末へ積み、画面へ出してから送る。電波が無ければ積んだまま */
+  function queue(op) {
+    const clientUpdatedAt = new Date().toISOString();
+    // 同じ物への古い未送信の操作は、新しい操作へまとめる（送るのは最後の状態だけでよい）
+    const previous = outbox.find((existing) => existing.id === op.id && existing.op === 'put');
+    outbox = outbox.filter((existing) => existing.id !== op.id);
+    outbox.push(op.op === 'put' && previous ? { ...previous, ...op, clientUpdatedAt } : { ...op, clientUpdatedAt });
+    writeStore(OUTBOX_KEY, outbox);
+    render();
+    flush();
+  }
+
+  async function flush() {
+    if (flushing || !outbox.length) return;
+    flushing = true;
+    try {
+      while (outbox.length) {
+        const op = outbox[0];
+        let result;
+        try {
+          const body = { createdAt: op.createdAt, clientUpdatedAt: op.clientUpdatedAt };
+          if ('text' in op) body.text = op.text;
+          if ('keep' in op) body.keep = op.keep;
+          result = op.op === 'delete'
+            ? await api(`/memos/${encodeURIComponent(op.id)}/delete`, { method: 'POST', body: JSON.stringify({ clientUpdatedAt: op.clientUpdatedAt }) })
+            : await api(`/memos/${encodeURIComponent(op.id)}`, { method: 'PUT', body: JSON.stringify(body) });
+        } catch {
+          online = false;
+          break; // 電波が無い。積んだまま、つながったら送り直す
+        }
+        online = true;
+        if (result.status === 401) { needLogin = true; break; }
+        needLogin = false;
+        if (result.status >= 500) break;
+        // 2xx は送れた。409（別端末の新しい版がある）と 4xx（中身が不正）は、送り直しても通らないので捨てる
+        if (!result.ok) toast(result.body.error ?? '送れなかった物があります');
+        outbox = outbox.filter((existing) => existing !== op);
+        writeStore(OUTBOX_KEY, outbox);
+      }
+    } finally {
+      flushing = false;
+      render();
+    }
+    if (!outbox.length) load();
+  }
+
+  async function load() {
+    try {
+      const result = await api('/memos');
+      online = true;
+      if (result.status === 401) { needLogin = true; render(); return; }
+      if (!result.ok) throw new Error(result.body.error ?? '読み込めませんでした');
+      needLogin = false;
+      serverItems = result.body.items ?? [];
+      // 画像の署名付きURLは1時間で切れるので、端末の控えには残さない
+      writeStore(CACHE_KEY, { items: serverItems.map(({ images, ...rest }) => ({ ...rest, images: (images ?? []).map(({ name }) => ({ name })) })), at: new Date().toISOString() });
+    } catch (error) {
+      if (error instanceof TypeError) online = false;
+      else toast(error.message);
+    }
+    render();
+  }
+
+  // ── 画像（選ぶ・貼る） ──
+  // 置く前に端末の中で JPEG へ描き直す。① iPhone の HEIC は Claude Code が読めない
+  // ② 長辺を 2000px に縮めて送る量を減らす ③ 位置情報などの撮影データが落ちる（依頼欄と同じ）
+  const MAX_ATTACH = 20;
+  const MAX_EDGE = 2000;
+  let attachments = [];
+
+  function renderAttachments() {
+    const strip = $('attach-strip');
+    strip.hidden = attachments.length === 0;
+    strip.replaceChildren(...attachments.map((item, index) => {
+      const thumb = document.createElement('div');
+      thumb.className = 'attach-thumb';
+      const img = document.createElement('img');
+      img.src = item.preview;
+      img.alt = '';
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.textContent = '×';
+      remove.setAttribute('aria-label', 'この画像を外す');
+      remove.addEventListener('click', () => {
+        URL.revokeObjectURL(item.preview);
+        attachments.splice(index, 1);
+        renderAttachments();
+      });
+      thumb.append(img, remove);
+      return thumb;
+    }));
+    $('attach-btn').classList.toggle('has', attachments.length > 0);
+    $('attach-label').textContent = attachments.length > 0 ? `${attachments.length}枚` : '画像';
+  }
+
+  function addImages(files) {
+    const images = files.filter((file) => file && (file.type.startsWith('image/') || !file.type));
+    const room = MAX_ATTACH - attachments.length;
+    if (images.length > room) toast(`画像は${MAX_ATTACH}枚までです`);
+    for (const file of images.slice(0, Math.max(room, 0))) {
+      attachments.push({ file, preview: URL.createObjectURL(file) });
+    }
+    renderAttachments();
+    return images.length > 0;
+  }
+
+  async function decodeImage(file) {
+    if ('createImageBitmap' in window) {
+      try { return await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch { /* 下の経路へ */ }
+    }
+    const url = URL.createObjectURL(file);
+    try {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      return img;
+    } finally { URL.revokeObjectURL(url); }
+  }
+
+  async function toJpeg(file) {
+    const image = await decodeImage(file);
+    const scale = Math.min(1, MAX_EDGE / Math.max(image.width, image.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(image.width * scale));
+    canvas.height = Math.max(1, Math.round(image.height * scale));
+    const ctx = canvas.getContext('2d');
+    // 透過PNGの透明部分が黒くならないよう白を敷く
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    image.close?.();
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.86));
+    if (!blob) throw new Error('画像を変換できませんでした');
+    return blob;
+  }
+
+  /** 画像つきの物は、許可証をもらって画像を送ってから置く（電波が要る） */
+  async function placeWithImages(text, progress) {
+    const now = new Date();
+    const id = newId(now);
+    const ask = await api(`/memos/${encodeURIComponent(id)}/uploads`, { method: 'POST', body: JSON.stringify({ count: attachments.length }) });
+    if (ask.status === 401) { needLogin = true; render(); throw new Error('ログインし直してください'); }
+    if (!ask.ok) throw new Error(ask.body.error ?? '画像を送れませんでした');
+    const keys = [];
+    for (const [index, item] of attachments.entries()) {
+      progress(`送信中 ${index + 1}/${attachments.length}`);
+      try {
+        const upload = ask.body.uploads[index];
+        const form = new FormData();
+        for (const [name, value] of Object.entries(upload.fields)) form.append(name, value);
+        form.append('file', await toJpeg(item.file), `${String(index + 1).padStart(2, '0')}.jpg`);
+        const response = await fetch(upload.url, { method: 'POST', body: form });
+        if (response.ok) keys.push(upload.key);
+      } catch { /* 変換や送信に失敗した1枚は飛ばす */ }
+    }
+    if (keys.length === 0) throw new Error('画像を送れませんでした。電波の良い所でもう一度置いてください');
+    const iso = now.toISOString();
+    const result = await api(`/memos/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ text, images: keys, createdAt: iso, clientUpdatedAt: new Date().toISOString() }),
+    });
+    if (!result.ok) throw new Error(result.body.error ?? '置けませんでした');
+    return attachments.length - keys.length;
+  }
+
+  async function place() {
+    if (busy) return;
+    const text = textField.value;
+    if (!text.trim() && attachments.length === 0) { textField.focus(); return; }
+    if (attachments.length === 0) {
+      const now = new Date();
+      queue({ op: 'put', id: newId(now), text, createdAt: now.toISOString() });
+      textField.value = '';
+      writeStore(DRAFT_KEY, '');
+      textField.focus();
+      return;
+    }
+    const save = $('memo-save');
+    const label = save.firstChild.textContent;
+    busy = true;
+    for (const id of ['memo-save', 'paste-btn', 'attach-btn']) $(id).disabled = true;
+    try {
+      const missing = await placeWithImages(text, (message) => { save.firstChild.textContent = message; });
+      toast(missing ? `置きました（${missing}枚は届きませんでした）` : '置きました');
+      textField.value = '';
+      writeStore(DRAFT_KEY, '');
+      for (const item of attachments) URL.revokeObjectURL(item.preview);
+      attachments = [];
+      renderAttachments();
+      await load();
+    } catch (error) {
+      toast(error instanceof TypeError ? '電波が無いので画像を置けません。つながってから置いてください' : error.message);
+    } finally {
+      busy = false;
+      save.firstChild.textContent = label;
+      for (const id of ['memo-save', 'paste-btn', 'attach-btn']) $(id).disabled = false;
+    }
+  }
+
+  /** 「貼る」：クリップボードの中身を入力欄へ入れる。入力欄が空だったら、そのまま置く */
+  async function pasteFromClipboard() {
+    const wasEmpty = !textField.value.trim() && attachments.length === 0;
+    let gotText = '';
+    let gotImage = false;
+    try {
+      if (navigator.clipboard?.read) {
+        for (const entry of await navigator.clipboard.read()) {
+          const imageType = entry.types.find((type) => type.startsWith('image/'));
+          if (imageType) {
+            const blob = await entry.getType(imageType);
+            gotImage = addImages([new File([blob], `clipboard.${imageType.split('/')[1] || 'png'}`, { type: imageType })]) || gotImage;
+          } else if (entry.types.includes('text/plain')) {
+            gotText += await (await entry.getType('text/plain')).text();
+          }
+        }
+      } else {
+        gotText = await navigator.clipboard.readText();
+      }
+    } catch {
+      toast('クリップボードを読めませんでした。入力欄を長押しして「ペースト」で貼ってください');
+      textField.focus();
+      return;
+    }
+    if (gotText) {
+      textField.value = textField.value ? `${textField.value}\n${gotText}` : gotText;
+      writeStore(DRAFT_KEY, textField.value);
+    }
+    if (!gotText && !gotImage) { toast('クリップボードが空です'); return; }
+    if (wasEmpty) await place();
+  }
+
+  $('compose').addEventListener('submit', (event) => {
+    event.preventDefault();
+    place();
+  });
+  $('paste-btn').addEventListener('click', pasteFromClipboard);
+  $('attach-btn').addEventListener('click', () => $('attach-input').click());
+  $('attach-input').addEventListener('change', (event) => {
+    addImages([...(event.target.files ?? [])]);
+    event.target.value = '';
+  });
+  // 入力欄へ画像を貼った（PC の Ctrl+V・iPhone の長押し→ペースト）ときは、画像として受け取る
+  textField.addEventListener('paste', (event) => {
+    const files = [...(event.clipboardData?.files ?? [])].filter((file) => file.type.startsWith('image/'));
+    if (!files.length) return;
+    if (!event.clipboardData.getData('text/plain')) event.preventDefault();
+    addImages(files);
+  });
+  // ⌘/Ctrl + Enter でも置ける（PCで書くとき用）
+  textField.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      place();
+    }
+  });
+  // 書きかけは打つたびに端末へ置く。アプリを閉じても次に開いたとき続きから書ける
+  textField.addEventListener('input', () => writeStore(DRAFT_KEY, textField.value));
+  textField.value = readStore(DRAFT_KEY, '');
+
+  $('refresh').addEventListener('click', () => { flush(); load(); });
+  addEventListener('online', () => { online = true; flush(); load(); });
+  addEventListener('offline', () => { online = false; render(); });
+  addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') { flush(); load(); }
+  });
+
+  render();
+  textField.focus();
+  flush();
+  load();
+})();
+</script>
+</body>
+</html>

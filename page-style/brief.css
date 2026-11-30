@@ -1,0 +1,290 @@
+/* ══ 共有くんのページの既定スタイルシート v2（既定のテーマは glass＝輪の透けるガラス。ほかのテーマはインスタンスの themesDir/page/<名前>.css を末尾へ足す）══
+   使い方：<html lang="ja" data-brief="glass">（足したテーマなら data-brief="<名前>"）を付け、このファイルの全文をページの style 要素へ貼る。
+   新しいページは `npm run new:page -- <出力先.html> --title 題` で、テーマを選んだ雛形ごと作れる。
+   テーマは正本の置き場で決まる（instance.json の themeRoots）。検査が食い違いを止める。
+   v1（濃い青のヒーロー帯＋白い本文）の既存ページはそのまま。v1 の雛形は kb-html-briefing の modern-layout.md 末尾。
+
+   変えたこと：ヒーローの帯をやめ、地にテーマのグラデを敷く。見出しは地の上に濃い色で置き、
+   表・カード・目次は白い面（glass は輪の透けるガラス）に載せる。グラデは「線」と「番号の文字」に使い、表の見出し行とカードの見出しは半透明のグラデの帯にする。
+   v2.1（2026-11-15）：注記と引用の縁の線をやめ、v1 から移したページに残る部品（表ヘッダーの帯・カード見出しの帯・
+   注記の左の色帯・図の旧配色）を v2 の見た目へ寄せる層を末尾に足した。
+   埋め込み済みのページは `node scripts/refresh-brief-css.mjs <HTML>... --write` で最新版へ差し替える。 */
+
+/* ── テーマの値。トークン名は v1 と同じ（本文に var(--blue-deep) などを書いた部品がそのまま使える）── */
+:root[data-brief="glass"]{
+  --blue-deep:#0d1b24; --blue:#0369a1; --blue-mid:#0284c7; --blue-bright:#06b6d4;
+  --blue-soft:#ecfeff; --blue-line:#cdeef5;
+  --blue-grad:linear-gradient(to bottom right,#1d6fd8,#0891b2);
+  --line-grad:linear-gradient(90deg,#0ea5e9,#06b6d4 50%,#22d3ee);
+  --ink:#24343e; --sub:#3b4c57; --mut:#647b88; --line:rgba(160,195,210,.4); --hair:rgba(8,145,178,.16); --soft:rgba(241,247,250,.85);
+  --gray-grad:linear-gradient(135deg,#2f2f37 0%,#474751 55%,#6a6a75 100%);
+  --gold:#f0b21f; --gold-deep:#8a5a00; --gold-soft:#fdf5e0;
+  --accent:#0891b2; --cyan:#06b6d4;
+  --head:"Toppan Bunkyu Midashi Gothic","Hiragino Sans","Noto Sans JP",sans-serif;
+  --page-bg:#f1fafc;
+  --wash:radial-gradient(52vw 46vw at 96% 100%,rgba(34,211,238,.30),transparent 70%),
+         radial-gradient(40vw 34vw at 0% 0%,rgba(14,165,233,.08),transparent 70%),
+         #f1fafc;
+  --surface:rgba(255,255,255,.62);
+  --surface-shadow:0 14px 36px rgba(8,100,130,.08),inset 0 1.5px 0 #fff,inset 0 0 0 1px rgba(214,230,237,.95);
+  --thead-bg:rgba(236,254,255,.75); --r:22px; --blur:blur(22px) saturate(1.5);
+}
+
+*,*::before,*::after{box-sizing:border-box}
+html{background:var(--page-bg)}
+body{
+  margin:0;padding:0;background:transparent;
+  font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;
+  color:var(--ink);line-height:1.85;font-size:15.5px;
+  -webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%;
+  font-feature-settings:"palt" 1;
+}
+/* 地のグラデ。iPhone の Safari は background-attachment:fixed が効かないので、画面に固定した層へ描く */
+body::before{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;background:var(--wash)}
+/* 個人だけ：スライドと同じ青→ターコイズの輪を右下に固定する */
+:root[data-brief="glass"] body::after{content:"";position:fixed;z-index:-1;pointer-events:none;border-radius:50%;
+  width:min(46vw,560px);aspect-ratio:1;right:calc(min(46vw,560px) * -.38);bottom:calc(min(46vw,560px) * -.22);
+  background:conic-gradient(from 200deg,#0284c7,#06b6d4,#22d3ee,#a5f3fc,#ecfeff,#0284c7);
+  -webkit-mask:radial-gradient(circle,transparent 0 62%,#000 62.4%);mask:radial-gradient(circle,transparent 0 62%,#000 62.4%)}
+.wrap{max-width:940px;margin:0 auto;padding:0 max(22px,env(safe-area-inset-left))}
+p{margin:10px 0}
+/* 見出しの書体。Mac に入っている見出しゴシックは1ウェイトだけなので、太字の合成を止める（iPhone はヒラギノの太字になる） */
+.hero h1,h2,h3,.card>h4{font-family:var(--head);font-synthesis:none}
+
+/* ══ hero：帯にしない。地の上に濃い色の見出しを置き、短いグラデの線を添える ══ */
+/* ⚠️ 上の余白は共有くんのホームボタン（左上・固定・下端52px）を避ける実寸。64px 未満にしない */
+.hero{padding:calc(76px + env(safe-area-inset-top,0px)) 0 8px}
+.hero-in{max-width:940px;margin:0 auto;padding:0 max(22px,env(safe-area-inset-left))}
+.hero .kicker{display:block;font-size:12px;letter-spacing:.16em;font-weight:700;color:var(--accent);margin-bottom:14px}
+.hero h1{font-size:31px;line-height:1.38;margin:0 0 14px;letter-spacing:.005em;font-weight:700;color:var(--blue-deep)}
+.hero .sub{font-size:15px;margin:0;font-weight:500;color:var(--ink)}
+.hero .meta{font-size:12.5px;color:var(--mut);margin-top:14px;line-height:1.9}
+:root[data-brief="glass"] .hero-in::before{content:"";display:block;width:96px;height:6px;border-radius:3px;margin-bottom:22px;background:var(--line-grad)}
+.hero code{background:var(--surface);border:1px solid var(--line);color:var(--blue-deep)}
+
+/* ══ toc ══ */
+.toc{margin:30px 0 0;padding:20px 24px;background:var(--surface);border-radius:16px;box-shadow:var(--surface-shadow)}
+.toc h2{font-family:inherit;font-size:12px;letter-spacing:.14em;color:var(--mut);margin:0 0 12px;font-weight:700}
+.toc ol{margin:0;padding:0;list-style:none;display:grid;gap:2px 28px;
+  grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr))}
+.toc li{margin:0}
+.toc a{display:flex;gap:12px;align-items:baseline;text-decoration:none;color:var(--sub);font-size:14px;padding:5px 0}
+.toc a:hover{color:var(--blue-deep)}
+.toc a .num{font-size:11.5px;font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums;flex:none;min-width:18px}
+
+/* ══ section：淡いヘアライン＋左端72pxのグラデの線 ══ */
+section{position:relative;margin:0;padding:46px 0 36px;border-top:1px solid var(--hair)}
+section:first-of-type{border-top:0}
+section::before{content:"";position:absolute;top:-1px;left:0;width:72px;height:3px;border-radius:3px;background:var(--line-grad)}
+section:first-of-type::before{display:none}
+.eyebrow{display:block;font-size:12px;font-weight:800;letter-spacing:.14em;margin:0 0 8px;
+  font-variant-numeric:tabular-nums;color:var(--accent);width:max-content;
+  background:var(--line-grad);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+h2{font-size:23px;line-height:1.45;margin:0 0 12px;color:var(--blue-deep);font-weight:700;letter-spacing:.005em}
+h3{font-size:16.5px;margin:34px 0 8px;color:var(--blue-deep);font-weight:700;
+  padding-left:13px;border-left:3px solid var(--blue-bright);line-height:1.5}
+.lead{color:var(--sub);margin:0 0 20px;font-size:14.5px;line-height:1.85}
+
+/* ══ cards：白い面（glass はガラス）。見出しは濃い文字＋下の細線（下の「表の見出し行とカードの見出し」で半透明のグラデの帯に上書き） ══ */
+.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));margin:20px 0}
+.card{background:var(--surface);border-radius:var(--r);box-shadow:var(--surface-shadow);overflow:hidden}
+.card>h4{margin:0;padding:13px 20px 11px;color:var(--blue-deep);border-bottom:1px solid var(--hair);
+  font-size:15px;font-weight:700;letter-spacing:.02em;line-height:1.5}
+.card>h4 span{font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif;font-weight:600;font-size:11.5px;color:var(--mut);margin-left:8px}
+.card.muted{background:rgba(255,255,255,.5)}
+.card.muted>h4{color:var(--sub)}
+.card-body{padding:14px 20px 17px}
+.card-body>:first-child{margin-top:0}
+.card-body>:last-child{margin-bottom:0}
+.card-body p{margin:6px 0;font-size:14px;color:var(--sub);line-height:1.8}
+
+/* ══ callout：面だけ。左の色帯も縁の線も重ねない ══ */
+.callout{background:rgba(253,245,224,.92);padding:18px 22px;border:0;border-radius:14px;margin:22px 0;font-size:14.5px}
+.callout b{color:var(--gold-deep)}
+.callout>:first-child{margin-top:0}
+.callout>:last-child{margin-bottom:0}
+.callout.blue{background:var(--surface);border-color:transparent;box-shadow:var(--surface-shadow)}
+.callout.blue b{color:var(--blue-deep)}
+/* ══ 判断枠：淡い赤の半透明の面＋既定の影と角丸。1辺に色の線を引かない ══
+   <h3>題<span class="h-judge">判断ポイント 1／2</span></h3>
+   <div class="decide"><span class="lbl">判断 1</span><p><b>何を決めるか</b></p><p>…</p></div> */
+.decide{background:rgba(253,240,238,.78);box-shadow:var(--surface-shadow);border-radius:var(--r);padding:16px 20px;margin:20px 0;font-size:14.2px}
+.decide .lbl{display:block;font-size:12px;font-weight:800;letter-spacing:.12em;color:#b03a3a;margin-bottom:6px}
+.decide p{margin:6px 0}
+.decide>:last-child{margin-bottom:0}
+.h-judge{display:inline-block;vertical-align:middle;margin-left:8px;background:#fdeaea;color:#a03030;
+  font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif;font-size:11.5px;font-weight:800;letter-spacing:.04em;
+  padding:2px 9px;border-radius:999px;white-space:nowrap}
+
+/* ══ table：白い面の上に淡い見出し行。縦罫線なし ══ */
+/* ⚠️ table へ min-width を書かない（スマホで必ずはみ出す） */
+.table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:20px 0;
+  background:var(--surface);border-radius:16px;box-shadow:var(--surface-shadow)}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+thead{background:var(--thead-bg)}
+th{background:transparent;color:var(--blue-deep);font-weight:700;padding:13px 16px;
+  text-align:left;white-space:nowrap;letter-spacing:.02em;border:0;border-bottom:1px solid var(--hair)}
+td{padding:13px 16px;text-align:left;vertical-align:top;border:0;border-bottom:1px solid var(--hair);line-height:1.75}
+tbody tr:last-child td{border-bottom:0}
+.card thead{background:transparent}
+.card th{color:var(--blue-deep)}
+td:first-child{font-weight:700;color:var(--blue);white-space:nowrap}
+td.ok{background:rgba(26,127,75,.07);font-weight:700;color:#1a6b38;white-space:nowrap}
+td.ng{background:rgba(180,50,50,.06);color:#8a3a3a;white-space:nowrap}
+.note{font-size:12.5px;color:var(--mut);margin:-8px 0 0;line-height:1.8}
+
+/* ══ tags ══ */
+.tag{display:inline-block;font-size:11px;padding:3px 10px;border-radius:99px;font-weight:700;white-space:nowrap;vertical-align:2px;letter-spacing:.03em}
+.t-new{background:var(--gold);color:#4a3000}
+.t-fact{background:var(--blue-soft);color:var(--blue-deep)}
+.t-view{background:#fff;color:var(--blue-mid);box-shadow:inset 0 0 0 1.5px var(--blue-line)}
+
+/* ══ quote / list / figure ══ */
+/* 引用：縁の線を引かず、淡い面＋左上の大きな引用符で示す（左の縦線は AI 生成っぽく見えるので使わない） */
+:root[data-brief] blockquote{position:relative;margin:20px 0;padding:16px 22px 16px 50px;color:var(--sub);font-size:13.8px;line-height:1.85;
+  background:var(--soft);border:0;border-radius:14px;box-shadow:none}
+:root[data-brief] blockquote::before{content:"\201C";position:absolute;left:16px;top:6px;font-family:Georgia,"Times New Roman",serif;
+  font-size:40px;line-height:1;font-weight:700;color:var(--accent);opacity:.55}
+blockquote>:first-child{margin-top:0}
+blockquote>:last-child{margin-bottom:0}
+blockquote p{margin:5px 0}
+blockquote .src{color:var(--mut);font-size:12px;margin-top:10px}
+ul,ol{margin:12px 0;padding-left:23px}
+li{margin:7px 0}
+.qa{list-style:none;padding:0;margin:20px 0}
+.qa li{margin:0;padding:16px 0 16px 2px;border-bottom:1px solid var(--hair);font-size:14.5px;line-height:1.8}
+.qa li:last-child{border-bottom:0}
+svg{width:100%;height:auto;display:block}
+.fig{border-radius:16px;padding:18px;background:var(--surface);box-shadow:var(--surface-shadow);margin:24px 0}
+.fig figcaption{font-size:12.5px;color:var(--mut);margin-top:12px;text-align:center;line-height:1.7}
+/* 図の描き分け。スマホで文字が読めるよう縦長に描いた図を PC の横長の枠へ入れると、
+   左右がスカスカに余る。同じ中身を2枚描き、PC は横長（viewBox の幅＝枠の幅の約860）、スマホは縦長（幅340前後）を出す。
+   <figure class="fig"><svg class="fig-wide" viewBox="0 0 860 …">…</svg><svg class="fig-tall" viewBox="0 0 340 …">…</svg><figcaption>…</figcaption></figure> */
+.fig .fig-tall{display:none}
+@media (max-width:620px){.fig .fig-wide{display:none}.fig .fig-tall{display:block}}
+img{max-width:100%;height:auto}
+
+footer{margin:56px 0 0;padding:28px 0 40px;border-top:1px solid var(--hair);font-size:12.5px;color:var(--mut);line-height:1.9}
+footer p{margin:8px 0}
+code{background:rgba(255,255,255,.7);border:1px solid var(--line);border-radius:5px;padding:1.5px 6px;
+  font-size:12.5px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--blue-deep)}
+.wrap pre{background:#1c1c22;color:#eaeaf0;border-radius:12px;padding:14px 16px;overflow-x:auto}
+.wrap pre code{background:transparent;border:0;padding:0;color:#eaeaf0}
+a{color:var(--blue-mid)}
+
+/* ══ v1 の部品を v2 へ寄せる層 ══
+   v1 から移したページは、ページ固有の style に v1 の部品の規則（.wrap thead のグラデ帯、白文字の th、
+   .card>h4 や .cal h4 の紺の帯、.callout::before の左の色帯、枠線つきの .card や .ba>section）を持ったまま、
+   この土台の後ろに置いている。後ろの規則が勝つので、ここは :root[data-brief] を前に付けて詳細度で上回る。
+   色・面・線だけを上書きし、余白や並びには触らない。 */
+:root[data-brief] thead{background:var(--thead-bg);background-image:none}
+:root[data-brief] thead th{background:transparent;background-image:none;color:var(--blue-deep);font-weight:700;border:0;border-bottom:1px solid var(--hair)}
+:root[data-brief] .card thead{background:transparent}
+:root[data-brief] .callout::before{content:none;display:none}
+:root[data-brief] .callout{border:0;padding:18px 22px}
+:root[data-brief] .callout.blue{background:var(--surface);box-shadow:var(--surface-shadow)}
+:root[data-brief] .card{border:0;background:var(--surface);box-shadow:var(--surface-shadow)}
+:root[data-brief] .card.muted{background:rgba(255,255,255,.5)}
+:root[data-brief] .card>h4,:root[data-brief] .cal h4{background:none;color:var(--blue-deep);border-bottom:1px solid var(--hair)}
+:root[data-brief] .card>h4 span,:root[data-brief] .cal h4 span{color:var(--mut);opacity:1}
+:root[data-brief] .ba>section{border:0;background:var(--surface);box-shadow:var(--surface-shadow);border-radius:16px}
+:root[data-brief] .ba>section>h5{background:transparent;border-bottom:1px solid var(--hair)}
+:root[data-brief] section{border-top-color:var(--hair)}
+:root[data-brief] section::before{background:var(--line-grad)}
+/* ══ 表の見出し行とカードの見出しを、半透明のグラデの帯＋白文字にする ══
+   色は各テーマの --blue-grad を半透明にし、右へ向かって少し透ける（グラスは左上の角から右下の角へ）。
+   表の見出しとカードの見出しは同じ帯にそろえる（片方だけ帯だと白と薄青の2種類が並んで見える）。
+   上辺に白い光の線、下に淡い影を落として帯を白い面の上に浮かせる。右端（水色）でも白文字が読めるよう、透けは控えめにする。
+   カードの中の表は帯を重ねない（グラデ帯は1階層まで）。 */
+:root[data-brief="glass"]{--band:linear-gradient(to bottom right,rgba(2,132,199,.9) 0%,rgba(8,145,178,.86) 50%,rgba(6,160,200,.8) 100%);
+  --band-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 6px 14px -6px rgba(8,100,130,.3)}
+:root[data-brief] thead{background:var(--band)}
+:root[data-brief] thead tr{box-shadow:var(--band-shadow)}
+:root[data-brief] thead th{color:#fff;border-bottom:0}
+:root[data-brief] .card thead{background:transparent}
+:root[data-brief] .card thead tr{box-shadow:none}
+:root[data-brief] .card thead th{color:var(--blue-deep);border-bottom:1px solid var(--hair)}
+:root[data-brief] .card>h4,:root[data-brief] .cal h4{background:var(--band);color:#fff;border-bottom:0;box-shadow:var(--band-shadow)}
+:root[data-brief] .card>h4 span,:root[data-brief] .cal h4 span{color:rgba(255,255,255,.85)}
+/* 帯に載るラベル（.tag）は白地＋紺文字にそろえる。上の補足用 span の白文字と左の8pxを当てない。
+   ラベルの左は見出しの文字と同じ位置、右は見出しの文字まで約11px（余白7px＋空白1字）あける */
+:root[data-brief] .card>h4 .tag,:root[data-brief] .cal h4 .tag{background:#fff;color:var(--blue-deep);
+  box-shadow:0 1px 3px rgba(14,13,106,.18);margin:0 7px 0 0;padding:3px 11px;font-size:11.5px;opacity:1}
+:root[data-brief] .card.muted>h4{background:var(--gray-grad);opacity:.85}
+
+/* 図（SVG）に直書きされた v1 の配色をテーマの色へ置き換える（CSS は SVG の属性より強い） */
+:root[data-brief] svg [fill="#0e0d6a" i]{fill:var(--blue-deep)}
+:root[data-brief] svg [stroke="#0e0d6a" i]{stroke:var(--blue-deep)}
+:root[data-brief] svg [stop-color="#0e0d6a" i]{stop-color:var(--blue-deep)}
+:root[data-brief] svg [fill="#0a4695" i]{fill:var(--blue)}
+:root[data-brief] svg [stroke="#0a4695" i]{stroke:var(--blue)}
+:root[data-brief] svg [stop-color="#0a4695" i]{stop-color:var(--blue)}
+:root[data-brief] svg [fill="#0862aa" i]{fill:var(--blue-mid)}
+:root[data-brief] svg [stroke="#0862aa" i]{stroke:var(--blue-mid)}
+:root[data-brief] svg [stop-color="#0862aa" i]{stop-color:var(--blue-mid)}
+:root[data-brief] svg [fill="#0aa0dc" i],:root[data-brief] svg [fill="#01b6ec" i]{fill:var(--cyan)}
+:root[data-brief] svg [stroke="#0aa0dc" i],:root[data-brief] svg [stroke="#01b6ec" i]{stroke:var(--cyan)}
+:root[data-brief] svg [stop-color="#0aa0dc" i],:root[data-brief] svg [stop-color="#01b6ec" i]{stop-color:var(--cyan)}
+:root[data-brief] svg [fill="#eaf2fb" i]{fill:var(--blue-soft)}
+:root[data-brief] svg [stroke="#cfe0f2" i]{stroke:var(--blue-line)}
+:root[data-brief] svg [fill="#cfe0f2" i]{fill:var(--blue-line)}
+:root[data-brief] svg [fill="#15151a" i],:root[data-brief] svg [fill="#1a1a1f" i]{fill:var(--ink)}
+:root[data-brief] svg [fill="#4a4a54" i],:root[data-brief] svg [fill="#45454d" i]{fill:var(--sub)}
+:root[data-brief] svg [fill="#767680" i],:root[data-brief] svg [fill="#6b6b73" i]{fill:var(--mut)}
+
+/* ══ 図の部品（v2.2）══
+   元のスライドテンプレートの図は、縁取りの線を引かず、面の塗りの濃さで役割を分ける。
+   主役は濃いグラデーション（.s-deep）、見出しのチップは濃い単色（.s-ink）、段階・順序は淡→濃の4段（.s-1〜.s-4）、
+   脇役は白いタイルを影で浮かせる（.s-tile）。濃い面の上の文字は .on-deep、淡い面の上は .on-light。
+   グラデーションと影は本文の先頭に置く定義 svg.brief-defs（雛形に入っている）を参照し、無いページでは単色で塗る。 */
+:root[data-brief="glass"]{--fig-deep-a:#1d6fd8;--fig-deep-b:#0b8fc4;--fig-deep-c:#0891b2;--fig-deep:#0b84c0;--fig-ink:#0c3a52;
+  --fig-1:#effbfd;--fig-2:#d3f2f8;--fig-3:#a9e3ef;--fig-4:#6ccbe0;--fig-on:#0d1b24;--fig-line:#93b8c6;--fig-shadow:#08647f}
+svg.brief-defs{position:absolute;width:0;height:0;overflow:hidden}
+:root[data-brief] svg .s-deep{fill:var(--fig-deep);stroke:none}
+:root[data-brief]:has(#brief-deep) svg .s-deep{fill:url(#brief-deep)}
+/* glass の面のグラデは左上の角から右下の角へ（CSS は to bottom right、SVG は x2=1 y2=1）。
+   細い線（--line-grad・見出しの上の線）とグラデの文字は横のまま。定義 brief-deep-diag の無い古いページは横の brief-deep で塗る */
+:root[data-brief="glass"]:has(#brief-deep-diag) svg .s-deep{fill:url(#brief-deep-diag)}
+:root[data-brief] svg .s-ink{fill:var(--fig-ink);stroke:none}
+:root[data-brief] svg .s-1{fill:var(--fig-1);stroke:none}
+:root[data-brief] svg .s-2{fill:var(--fig-2);stroke:none}
+:root[data-brief] svg .s-3{fill:var(--fig-3);stroke:none}
+:root[data-brief] svg .s-4{fill:var(--fig-4);stroke:none}
+:root[data-brief] svg .s-tile{fill:#fff;stroke:none}
+:root[data-brief]:has(#brief-sh) svg :is(.s-tile,.s-deep,.s-ink){filter:url(#brief-sh)}
+:root[data-brief] svg .s-line{fill:none;stroke:var(--fig-line);stroke-width:2.5;stroke-linecap:round}
+:root[data-brief] svg .s-arrow{fill:var(--fig-line);stroke:none}
+:root[data-brief] svg .on-deep{fill:#fff}
+:root[data-brief] svg .on-light{fill:var(--fig-on)}
+
+/* ガラスのぼかしは PC だけ（スマホはスクロールが重くなる） */
+@media (min-width:46.0625rem){
+  .toc,.card,.callout.blue,.table-wrap,.fig{-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur)}
+}
+@media (max-width:620px){
+  body{font-size:15px}
+  .hero{padding:calc(68px + env(safe-area-inset-top,0px)) 0 6px}
+  .hero h1{font-size:23px}
+  h2{font-size:20px}
+  section{padding-top:38px}
+  :root[data-brief] .callout{padding:16px 18px}
+  :root[data-brief] blockquote{padding:14px 18px 14px 44px}
+  :root[data-brief] blockquote::before{left:13px;font-size:34px}
+  .toc{padding:18px 20px}
+  :root[data-brief="glass"] body::after{width:300px;right:-150px;bottom:-60px}
+}
+/* ══ ローカルの置き場：パス＋「フォルダ名をコピー」ボタン（kb-html-briefing の references/local-file-link.md）══
+   ローカルのファイル・フォルダの場所を書くときは必ずこの部品にする（検査が止める）。ボタンの処理は build が埋め込む
+   <div class="localpath"><div class="lp-field"><span class="lp-label">置き場</span><code>~/…/フォルダ名</code>
+   <button type="button" data-copy="フォルダ名">フォルダ名をコピー</button></div><p class="lp-hint">⌘Space に貼って Enter で Finder が開きます</p></div> */
+.localpath{margin:18px 0}
+.lp-field{display:flex;align-items:center;gap:14px;padding:9px 9px 9px 16px;background:var(--surface);
+  border-radius:12px;box-shadow:var(--surface-shadow)}
+.lp-label{flex:none;font-size:10.5px;font-weight:800;color:var(--mut);letter-spacing:.1em;white-space:nowrap}
+.lp-field code{flex:1 1 auto;min-width:0;background:transparent;border:0;padding:0;font-size:12.5px;color:var(--blue-deep);overflow-wrap:anywhere;line-height:1.6}
+.lp-field button{flex:none;border:0;border-radius:8px;padding:9px 18px;background-image:var(--blue-grad);color:#fff;font-weight:700;font-size:12px;
+  letter-spacing:.03em;cursor:pointer;font-family:inherit;white-space:nowrap}
+.lp-field button:hover{opacity:.85}
+.lp-hint{margin:8px 0 0 16px;font-size:11.5px;color:var(--mut)}
+@media (max-width:620px){.lp-field{flex-wrap:wrap;gap:10px;padding:12px 12px 12px 14px}.lp-field code{flex:1 1 100%;order:2}.lp-field button{order:3;width:100%}.lp-hint{margin-left:2px}}
+/* ══ 共有くんのページの既定スタイルシート v2 ここまで ══ */

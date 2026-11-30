@@ -1,0 +1,90 @@
+/* ── サイトのテーマ ──
+   ビルド（scripts/build.mjs の themeShell）が、各シェル画面（一覧・インボックス・メモ・試し版・オフライン）の
+   <style> の末尾へ「テーマの変数（glass.css などの <名前>.css）＋このファイル」を差し込む。元の画面の CSS を後ろから上書きする。
+   帯（濃い青の上バー）をやめ、地にテーマのグラデを敷き、上バーは地と同じ淡い色の半透明にする。
+   比較と決定の記録は docs/redesign-2026-11/。
+   ⚠️ 画面側の CSS が @media の中で上バーの背景を描き直しているので、ここは html body で詳細度を上げて勝たせる。 */
+
+html { background: var(--t-base) !important; }
+html body, html body .app, html body main, html body #home, html body footer { background: transparent !important; }
+/* 地のグラデ。iPhone の Safari は background-attachment: fixed が効かないので、固定した別の層に描く */
+html body::before {
+  content: ""; position: fixed; inset: 0; z-index: -2; pointer-events: none;
+  background: var(--t-wash);
+}
+
+/* ── 上バー：帯をやめ、地と同じ色の半透明。スクロールした中身が下へ潜るときだけ淡く隠す ── */
+html body .topbar, html body .top {
+  background: var(--t-bar) !important;
+  color: var(--t-title);
+  box-shadow: inset 0 -1px 0 var(--t-bar-line);
+}
+@media (min-width: 46.0625rem) {
+  html body .topbar, html body .top {
+    -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4);
+  }
+}
+html body .brand { color: var(--t-title); font-family: var(--t-head); font-weight: var(--t-head-weight); }
+html body .brand::before {
+  content: ""; flex: none; width: .3rem; height: 1.15rem; border-radius: .2rem; background: var(--t-mark-v);
+}
+html body .brand:hover { background: var(--t-hover); }
+html body .brand-meta { color: var(--mut); }
+html body .tb-btn, html body #search-toggle, html body #search-clear { color: var(--t-title); }
+html body .tb-btn:hover, html body .search:hover, html body .acct-btn[aria-expanded="true"] { background: var(--t-hover); }
+html body.searching .search { background: var(--t-surface-solid); box-shadow: inset 0 0 0 1px var(--t-line); }
+html body #q { color: var(--ink); }
+html body #q::placeholder { color: var(--mut); }
+html body .next-link { color: var(--t-link); border-left-color: var(--t-line); }
+html body .next-link:hover { color: var(--t-title); }
+html body .tb-dot { box-shadow: 0 0 0 .07rem var(--t-base); }
+
+/* ── 絞り込みチップ：白い面に濃い文字。選んだものだけテーマの色で塗る ── */
+html body .chip { background: var(--t-chip-bg); color: var(--t-title); box-shadow: var(--t-chip-shadow); }
+html body .chip:hover { background: var(--t-surface-solid); }
+html body .chip .n { color: var(--t-link); opacity: 1; }
+html body .chip .n.soon { color: var(--gold-deep); }
+html body .chip.on { background: var(--t-chip-on); color: #fff; box-shadow: var(--t-cta-shadow); }
+html body .chip.on .n, html body .chip.on .n.soon { color: rgba(255, 255, 255, .86); }
+html body .chip.chip-fold { background: transparent; box-shadow: inset 0 0 0 1px var(--t-line); color: var(--sub); opacity: 1; }
+
+/* ── 日付と節の区切り ── */
+html body .dhead, html body .section-head { color: var(--t-title); }
+html body .dhead::after, html body .section-head::after { background: var(--t-line); opacity: 1; }
+
+/* ── カード：一覧のテーマ・インボックスとメモの依頼と確認・試し版 ── */
+html body .theme, html body .solo, html body .compose, html body .cards > .card,
+html body .rows {
+  background: var(--t-surface); border: 0; border-radius: var(--t-r);
+  box-shadow: var(--t-surface-shadow);
+}
+@media (min-width: 46.0625rem) {
+  html body .theme, html body .solo, html body .compose, html body .cards > .card, html body .rows {
+    -webkit-backdrop-filter: var(--t-blur); backdrop-filter: var(--t-blur);
+  }
+}
+html body .compose:focus-within { box-shadow: 0 0 0 4px var(--t-focus), var(--t-surface-shadow); }
+html body .compose textarea { background: transparent; }
+html body .compose-target, html body .actions input, html body .recommendation { background: var(--t-field); }
+html body .tname, html body .headline { font-family: var(--t-head); font-weight: var(--t-head-weight); color: var(--t-title); }
+html body .row-wrap + .row-wrap::before { background: var(--t-row-line); }
+html body .row-wrap:hover .row, html body .more:hover { background: var(--t-hover); }
+html body .more, html body .undo, html body .recommendation .label, html body .context a, html body .question a { color: var(--t-link); }
+html body .row .dot.on, html body .card.waiting:not(.request) .meta::before { background: var(--t-dot); box-shadow: 0 0 0 3px var(--t-focus); }
+html body .count { background: var(--t-surface-solid); border-color: var(--t-line); }
+html body .target-badge, html body .kind-badge:not(.todo):not(.unsure), html body .attach-badge, html body .when {
+  background: var(--t-soft); color: var(--t-title);
+}
+html body .reply { background: var(--t-soft); }
+
+/* ── 主ボタン：テーマのグラデ ── */
+html body .compose-actions button:not(.attach-btn), html body .approve, html body .pair-close {
+  background: var(--t-cta); box-shadow: var(--t-cta-shadow);
+}
+html body .compose-actions .attach-btn { color: var(--t-link); background: var(--t-surface-solid); border-color: var(--t-line); }
+html body .compose-actions .attach-btn.has { color: #fff; background: var(--t-cta); border-color: transparent; }
+html body .history summary:hover { background: var(--t-surface-solid); }
+html body #trash-toggle, html body #archive-toggle { background: var(--t-surface); border-color: var(--t-line); }
+/* インボックス・メモの「＜ 戻る」は記号を持つので、ロゴの縦線は付けない */
+html body .brand:has(svg)::before { display: none; }
+html body .shelf-pin.on, html body .shelf-pin:hover { color: var(--t-link); }

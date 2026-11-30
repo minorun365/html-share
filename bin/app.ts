@@ -1,0 +1,139 @@
+#!/usr/bin/env node
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { homedir } from 'node:os';
+import * as path from 'node:path';
+import { App, Tags } from 'aws-cdk-lib';
+import { MyBriefsStack, validateLegacyRedirect } from '../lib/my-briefs-stack';
+
+// インスタンス（台帳・設定・秘密値の置き場）。cdk は通常インスタンスのフォルダを cwd にして動かす。
+// コードの場所（このファイルのあるエンジン）とは分けている。scripts/instance.mjs と同じ決め方。
+const INSTANCE_DIR = path.resolve(process.env.MY_BRIEFS_HOME || process.cwd());
+
+interface InstanceFile {
+  authText?: Record<string, string>;
+  account?: string;
+  region?: string;
+  stackName?: string;
+  projectTag?: string;
+  shareOrigin?: string;
+  allowedCidrsFile?: string;
+  contentExtraCidrsFile?: string;
+  legacyShareKeyUntil?: number;
+  networkLabel?: string;
+  openInternalShares?: string[];
+  pageIndex?: string | boolean;
+  resourcePrefix?: string;
+}
+
+function readInstanceFile(): InstanceFile {
+  const file = path.join(INSTANCE_DIR, 'instance.json');
+  if (!existsSync(file)) return {};
+  return JSON.parse(readFileSync(file, 'utf8')) as InstanceFile;
+}
+
+const instance = readInstanceFile();
+
+/** 秘密値をインスタンスのローカルファイルから読む。無ければ生成する（.gitignore 済み） */
+function ensureSecret(fileName: string): string {
+  const file = path.join(INSTANCE_DIR, fileName);
+  if (!existsSync(file)) {
+    writeFileSync(file, `${randomBytes(24).toString('base64url')}\n`, { mode: 0o600 });
+    console.error(`🔑 ${fileName} を新規生成しました`);
+  }
+  return readFileSync(file, 'utf8').trim();
+}
+
+/**
+ * 社内IPの正本ファイル（instance.json の allowedCidrsFile、インスタンス基準の相対パス）を読む。
+ * 形式は { groups: { <名前>: { cidrs: [...] } } }。cdk.json へ CIDR を直接書かない
+ * （二重管理になり、片方だけ古い状態が生まれる）。
+ * allowedCidrsFile を書かないインスタンス（個人用など）は空。社内限定リンク（/shared/・/s/i/）は誰にも開けない
+ */
+function loadAllowedCidrs(raw: string | undefined = instance.allowedCidrsFile): string[] {
+  if (!raw) return [];
+  const file = path.resolve(INSTANCE_DIR, raw.startsWith('~/') ? path.join(homedir(), raw.slice(2)) : raw);
+  const doc = JSON.parse(readFileSync(file, 'utf8')) as {
+    groups: Record<string, { cidrs: string[] }>;
+  };
+  const cidrs = Object.values(doc.groups).flatMap((g) => g.cidrs);
+  if (cidrs.length === 0) throw new Error(`${file} に CIDR がありません`);
+  return cidrs;
+}
+
+const app = new App();
+
+// 署名鍵。鍵を替えたインスタンスだけ .signing-key を持つ（scripts/instance.mjs の readSigningKey と同じ決め方）。
+// 無ければ .share-salt をそのまま署名鍵にする（今までどおり1本）。
+// 替えたインスタンスでは、替える前の鍵（.share-salt）で署名した共有URLを、instance.json の legacyShareKeyUntil まで通す
+const shareSalt = ensureSecret('.share-salt');
+const signingKeyFile = path.join(INSTANCE_DIR, '.signing-key');
+const rotated = existsSync(signingKeyFile);
+const signingKey = rotated ? readFileSync(signingKeyFile, 'utf8').trim() : shareSalt;
+if (rotated) {
+  if (signingKey.length < 24 || signingKey === shareSalt) throw new Error('.signing-key は .share-salt と別の、24文字以上の値にしてください');
+  if (!Number.isInteger(instance.legacyShareKeyUntil) || String(instance.legacyShareKeyUntil).length !== 10) {
+    throw new Error('.signing-key があるインスタンスは、instance.json に legacyShareKeyUntil（unix秒）が要ります');
+  }
+}
+
+const allowedCidrs = loadAllowedCidrs();
+// 閲覧面（contentDomainName）だけに足す社内IP（instance.json の contentExtraCidrsFile。形式は allowedCidrsFile と同じ）。
+// 管理面のドメインにだけ固定の出口IPが割り当てられている利用者を、閲覧面でも通すための一時的な追加に使う
+const contentExtraCidrs = loadAllowedCidrs(instance.contentExtraCidrsFile);
+
+const requiredContext = (key: string): string => {
+  const value = app.node.tryGetContext(key) as string | undefined;
+  if (!value) throw new Error(`cdk.json の context.${key} が空です`);
+  return value;
+};
+
+// 誤ったプロファイルで別アカウントへ作らないよう、アカウントは instance.json で固定する
+const account = process.env.MY_BRIEFS_ACCOUNT ?? instance.account;
+if (!account) throw new Error('instance.json の account が空です（または MY_BRIEFS_ACCOUNT を渡す）');
+
+new MyBriefsStack(app, instance.stackName ?? 'MyBriefsStack', {
+  shareSigningKey: signingKey,
+  legacyShareKey: rotated ? shareSalt : undefined,
+  legacyShareKeyUntil: rotated ? instance.legacyShareKeyUntil : undefined,
+  allowedCidrs,
+  customDomainName: requiredContext('customDomainName'),
+  certificateArn: app.node.tryGetContext('certificateArn') as string | undefined,
+  ownerEmail: requiredContext('ownerEmail'),
+  personalEmail: app.node.tryGetContext('personalEmail') as string | undefined,
+  guests: (app.node.tryGetContext('guests') as Record<string, string | { members: string[] }> | undefined) ?? {},
+  altOrigins: (app.node.tryGetContext('altOrigins') as string[] | undefined) ?? [],
+  cognitoDomainPrefix: requiredContext('cognitoDomainPrefix'),
+  sessionSigningParameterName: requiredContext('sessionSigningParameterName'),
+  // 独自ドメインをアカウント間で移すあいだだけ -c distributionDomainNames='*.example.com' を渡す
+  distributionDomainNames: (app.node.tryGetContext('distributionDomainNames') as string | undefined)
+    ?.split(',').map((s) => s.trim()).filter(Boolean),
+  webAclArn: app.node.tryGetContext('webAclArn') as string | undefined,
+  shareOrigin: instance.shareOrigin,
+  // 閲覧面のドメイン（書いたインスタンスだけ、ページを別ホストの配信へ分ける）
+  contentDomainName: app.node.tryGetContext('contentDomainName') as string | undefined,
+  contentExtraCidrs,
+  networkLabel: instance.networkLabel,
+  openInternalShares: (instance.openInternalShares ?? []).map((s) => {
+    if (!/^[0-9]{10}:[a-z0-9][a-z0-9-]*$/.test(s)) throw new Error(`instance.json の openInternalShares が不正です: ${s}`);
+    return s;
+  }),
+  resourcePrefix: instance.resourcePrefix,
+  authText: instance.authText ?? {},
+  pageIndex: ((value) => {
+    if (value == null || value === false) return undefined;
+    if (value !== 'shadow' && value !== 'live') throw new Error(`instance.json の pageIndex が不正です: ${value}（shadow か live）`);
+    return value;
+  })(instance.pageIndex),
+  legacyRedirect: validateLegacyRedirect(app.node.tryGetContext('legacyRedirect')),
+  createOwnerUser: app.node.tryGetContext('createOwnerUser') === true,
+  env: {
+    account,
+    region: process.env.MY_BRIEFS_REGION ?? instance.region ?? 'ap-northeast-1',
+  },
+  description: 'Personal dashboard for HTML deliverables (my-briefs)',
+});
+
+// コスト配分用の Project タグ（instance.json の projectTag。無ければ付けない）
+const projectTag = process.env.MY_BRIEFS_PROJECT_TAG ?? instance.projectTag;
+if (projectTag) Tags.of(app).add('Project', projectTag);

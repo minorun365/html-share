@@ -1,0 +1,1447 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<!-- ⚠️ black-translucent へ戻さないこと。iOS 26 の Liquid Glass は、ホーム画面Webアプリで
+     「本文がステータスバーの背面まで描画されている」とき、そのセーフエリアへ
+     プログレッシブぼかしを敷く（下へ 35〜40pt 伸びる）。CSS にも meta にも opt-out は無い。
+     共有くんは上端が濃い青のベタなので、ぼかしと同時にかかる白味で
+     「常にスクロール中みたいに青がぼやける」状態になっていた。
+     default にすると本文がステータスバーの下から始まり、その帯は theme-color で塗られる。
+     env(safe-area-inset-top) は 0 になるが、全箇所 env(..., 0px) 経由なので素直に畳まれる。 -->
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<title>Claudeとの連絡｜HTML共有くん</title>
+<link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="theme-color" content="#0a4695">
+<style>
+:root {
+  /* 上バーの配色。ブランドの青を保ったまま、右下へ向かって白へ抜ける。
+     白のにじみは中心を右下の外へ置いてあるので、上端の色には触れない */
+  --bar-glow: radial-gradient(135% 220% at 104% 142%,
+    rgba(255, 255, 255, .82) 0%,
+    rgba(150, 226, 250, .52) 28%,
+    rgba(1, 182, 236, 0) 64%);
+  /* 画面上端に接する色。theme-color と html の背景もこれに合わせること。
+     トップ（shell/index.html）と同じ値にする。ここがずれると、トップから
+     インボックスへ移った瞬間に Dynamic Island の色だけ変わって継ぎはぎに見える */
+  --safe-top: #0a4695;
+  /* Dynamic Island / ステータスバーの高さ。env() を直に書かず変数へ通しておくと、
+     PCのブラウザでも値を差し込んで iPhone の見え方を再現できる（検証用） */
+  --safe-top-inset: env(safe-area-inset-top, 0px);
+  /* 上のバーと本文で共有する左右の余白。ここ1か所だけを直せば全部そろう */
+  --gutter: clamp(1.15rem, 3vw, 2.75rem);
+  /* 上のバー・本文・下端で共有する最大幅。カード3段（23rem×3＋段間1.25rem×2＝71.5rem）に
+     左右の余白（最大2.75rem×2）を足した実寸。ここを削ると3段目が出なくなる */
+  --shell-w: 77rem;
+  --blue-deep: #0e0d6a;
+  --blue: #0a4695;
+  --blue-mid: #0862aa;
+  --blue-bright: #0aa0dc;
+  --blue-soft: #eaf2fb;
+  --blue-line: #cfe0f2;
+  --blue-grad: linear-gradient(135deg, #0e0d6a 0%, #0a4695 45%, #0862aa 68%, #01b6ec 100%);
+  --ink: #1a1a1f;
+  --sub: #45454d;
+  --mut: #6b6b73;
+  --line: #e5e5ea;
+  --soft: #f6f7f9;
+  --gold: #f0b21f;
+  --gold-deep: #8a5a00;
+  --gold-soft: #fdf3d2;
+  --white: #fff;
+  --success: #176b42;
+  --success-soft: #e8f6ef;
+  --danger: #a42828;
+}
+* { box-sizing: border-box; }
+html { background: var(--soft); }
+body {
+  margin: 0;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  color: var(--ink);
+  background: var(--soft);
+  font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+button, input { font: inherit; }
+button { -webkit-tap-highlight-color: transparent; }
+/* ── 上のバー。戻る・現在地・件数・更新を1行に収める（トップと同じ作り）───
+   スクロールしても留まるので、下まで読んでから戻れる */
+.topbar {
+  position: sticky; top: 0; z-index: 12;
+  /* セーフエリアぶんも自分の背景で塗る。ここを本文側へ押し出すと、上端だけ
+     別の色（html の背景）が覗いて継ぎはぎになる */
+  padding-top: var(--safe-top-inset);
+  color: var(--white);
+  /* PCは横に長いので斜めのまま。右下へ向かって白へ抜ける */
+  background:
+    var(--bar-glow),
+    linear-gradient(115deg, #0e0d6a 0%, #0a4695 40%, #0862aa 70%, #0aa0dc 100%);
+  box-shadow: 0 6px 20px rgba(14, 13, 106, .16);
+}
+.topbar-inner {
+  width: min(var(--shell-w), 100%); margin: 0 auto;
+  height: 3.4rem;
+  padding-right: max(var(--gutter), env(safe-area-inset-right));
+  padding-left: max(var(--gutter), env(safe-area-inset-left));
+  display: flex; align-items: center; gap: .55rem;
+}
+.brand {
+  flex: none;
+  margin-left: -.5rem; padding: .35rem .55rem;
+  display: inline-flex; align-items: center; gap: .45rem;
+  border: 0; border-radius: .6rem; background: transparent; color: var(--white);
+  font: inherit; font-size: .95rem; font-weight: 700; letter-spacing: .04em;
+  text-decoration: none; cursor: pointer; transition: background .16s ease;
+}
+.brand:hover { background: rgba(255, 255, 255, .16); }
+.brand:active { background: rgba(255, 255, 255, .24); }
+.brand svg {
+  width: 1.1rem; height: 1.1rem; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round; opacity: .85;
+}
+.brand-meta {
+  flex: 1; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: .74rem; color: rgba(255, 255, 255, .7);
+  font-variant-numeric: tabular-nums;
+}
+.topbar-actions { flex: none; margin-left: auto; display: flex; align-items: center; gap: .4rem; }
+/* 右上はトップと同じく枠も面も付けず記号だけ。押したときだけ淡く光らせる */
+.tb-btn {
+  width: 2.4rem; height: 2.4rem; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 0; border-radius: 999px;
+  background: transparent; color: var(--white);
+  font: inherit; cursor: pointer;
+  transition: background .18s ease;
+}
+.tb-btn:hover { background: rgba(255, 255, 255, .16); }
+.tb-btn:active { transform: scale(.97); }
+.tb-btn:disabled { opacity: .55; cursor: default; }
+.tb-btn svg {
+  width: 1.15rem; height: 1.15rem; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+main, footer { width: min(var(--shell-w), 100%); margin: 0 auto; }
+main {
+  flex: 1;
+  padding: 1.1rem max(var(--gutter), env(safe-area-inset-right))
+           calc(2rem + env(safe-area-inset-bottom))
+           max(var(--gutter), env(safe-area-inset-left));
+  background: var(--soft);
+}
+/* 見出しはトップの日付の区切り（今日 ──── 件数）と同じ作り。色の付いた札にしない */
+.section-head {
+  display: flex; align-items: center; gap: .75rem;
+  margin: .5rem 0 .85rem; color: var(--blue-deep); font-size: .82rem; font-weight: 700; letter-spacing: .05em;
+}
+.section-head::after { content: ""; order: 2; flex: 1; height: 1px; background: var(--blue-line); }
+.section-head.later { margin-top: 2.2rem; }
+.count {
+  order: 3; padding: .12rem .55rem; border-radius: 999px;
+  color: var(--sub); background: var(--white); border: 1px solid var(--line);
+  font-size: .7rem; font-weight: 700; letter-spacing: 0; font-variant-numeric: tabular-nums;
+}
+/* ── 依頼の投稿欄。出先で思いついたことをすぐ打てるよう、開く操作を挟まず常設する ── */
+.compose {
+  margin: 0 0 1.1rem; padding: .85rem .95rem .85rem;
+  border: 1px solid rgba(14, 13, 106, .07); border-radius: 1.1rem;
+  background: var(--white); box-shadow: 0 1px 2px rgba(26, 26, 31, .04), 0 6px 18px rgba(14, 13, 106, .045);
+  transition: border-color .18s ease, box-shadow .18s ease;
+}
+.compose:focus-within { border-color: rgba(10, 160, 220, .55); box-shadow: 0 0 0 4px rgba(10, 160, 220, .12), 0 10px 26px rgba(14, 13, 106, .07); }
+.compose textarea {
+  display: block; width: 100%; min-height: 3.6rem; resize: vertical;
+  border: 0; border-radius: .5rem; padding: .2rem .15rem;
+  /* font-size は継承任せにせず明示する。トップ（index.html）は body が 15px なので、
+     同じ書き方をあちらへ移すと 15px になり iOS Safari が拡大する */
+  color: var(--ink); background: var(--white); font: inherit; font-size: 16px; line-height: 1.6;
+}
+.compose textarea:focus { outline: none; }
+.compose textarea::placeholder, .compose-target::placeholder { color: #9a9aa3; }
+/* プロジェクト名は任意。固定の選択肢を持たず、過去に打った値を候補に出すだけなので、
+   案件が増えても手入れが要らない。自由入力もできるプルダウンとして、入力欄＋▼＋候補リストを
+   自前で持つ（datalist はiOS Safariだと▼が出ず、候補があること自体に気づけない） */
+.compose-target-wrap { position: relative; margin-top: .6rem; padding-top: .6rem; border-top: 1px solid var(--line); }
+/* ⚠️ font-size は 16px（1rem）を下回らせない。iOS Safari は 16px 未満の入力欄に
+   フォーカスすると、読めるようにページごと勝手に拡大する（戻すにはピンチ操作が要る）。
+   補助的な欄なので小さくしたくなるが、小ささは padding で作る
+   （2026-08-20、プロジェクト名欄だけ .86rem で拡大が起きていた） */
+.compose-target {
+  display: block; width: 100%;
+  border: 1px solid transparent; border-radius: .65rem;
+  padding: .45rem 2.5rem .45rem .7rem;
+  color: var(--ink); background: var(--soft); font: inherit; font-size: 16px;
+}
+.compose-target:focus { outline: none; border-color: var(--blue-bright); background: var(--white); }
+/* 送るボタンの見た目（青い塗り・影・押したときの縮み）は `.compose-actions button` に閉じ込めてある。
+   `.compose button` と広く書くと、▼と候補のボタンにも影と縮みが漏れ、候補が1行ずつ浮いたカードに
+   見え、▼は押した瞬間に位置がずれる（2026-11-12、スマホで「デザインがおかしい」と指摘） */
+.compose .target-open {
+  position: absolute; right: .3rem; top: calc(50% + .3rem); transform: translateY(-50%);
+  width: 2rem; height: 2rem; min-height: 0; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  border: 0; border-radius: .5rem; background: transparent; color: var(--mut);
+  font: inherit; font-weight: 400; cursor: pointer;
+}
+/* display:flex は hidden 属性より強いので、履歴が無いときに消えるよう明示する */
+.compose .target-open[hidden] { display: none; }
+.compose .target-open:hover { background: var(--soft); color: var(--sub); }
+.compose .target-open svg {
+  width: .8rem; height: .8rem;
+  fill: none; stroke: currentColor; stroke-width: 2;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.target-list {
+  position: absolute; left: 0; right: 0; top: calc(100% + .3rem); z-index: 20;
+  max-height: 12rem; overflow-y: auto; margin: 0; padding: .25rem; list-style: none;
+  border: 1px solid var(--line); border-radius: .65rem; background: var(--white);
+  box-shadow: 0 8px 24px rgba(26, 26, 31, .14);
+}
+.target-list[hidden] { display: none; }
+.target-list li { margin: 0; }
+.compose .target-option {
+  display: block; width: 100%; min-height: 2.4rem; padding: .45rem .7rem;
+  border: 0; border-radius: .5rem; background: transparent;
+  color: var(--ink); font: inherit; font-size: 16px; font-weight: 400;
+  text-align: left; cursor: pointer;
+}
+.compose .target-option:hover { background: var(--soft); }
+/* 依頼カードに出すプロジェクト名。指定なしの依頼には出さない（未指定が既定なので、
+   毎回「おまかせ」と書くとカードが賑やかになるだけで情報が増えない） */
+.target-badge {
+  display: inline-block; min-width: 0; margin: 0; padding: .18rem .62rem;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  border-radius: 999px; background: var(--blue-soft); color: var(--blue-deep);
+  font-size: .72rem; font-weight: 700;
+}
+/* ルーチンのカードの種類。承認したら何が起きるかを、ボタンを押す前に見せる */
+.kind-badge {
+  flex: none; display: inline-block; margin: 0; padding: .18rem .62rem; white-space: nowrap;
+  border-radius: 999px; font-size: .72rem; font-weight: 700;
+  background: var(--blue-soft); color: var(--blue-deep);
+}
+.kind-badge.todo { background: #fff1d6; color: #7a4a00; }
+.kind-badge.unsure { background: #eef0f4; color: #45454d; }
+.actions.verdict { grid-template-columns: 1fr 1fr; }
+.actions.verdict .half { grid-column: auto; }
+.actions.verdict input { grid-column: 1 / -1; }
+.compose-actions { display: flex; align-items: center; gap: .6rem; margin-top: .6rem; }
+/* 使い方の案内はカードの外、下に小さく置く。
+   ボタンの間に挟むと、スマホ幅で3行に折れて画像と頼むの間がごちゃつく */
+.compose-hint { margin: -.55rem .3rem 1.1rem; color: var(--mut); font-size: .72rem; line-height: 1.5; }
+#compose-send { margin-left: auto; }
+/* スマホ幅では画像と頼むを同じ高さのボタンで横に並べ、行を埋める */
+@media (max-width: 46rem) {
+  .compose-actions .attach-btn { flex: 1 1 0; justify-content: center; white-space: nowrap; }
+  .compose-actions #compose-send { flex: 1.4 1 0; justify-content: center; margin-left: 0; }
+}
+.compose-actions button {
+  flex: none; min-height: 2.6rem; padding: .55rem 1.15rem;
+  display: inline-flex; align-items: center; gap: .4rem;
+  border: 0; border-radius: .75rem; color: var(--white); background: var(--blue);
+  box-shadow: 0 6px 16px rgba(10, 70, 149, .2);
+  font-weight: 700; letter-spacing: .02em; cursor: pointer;
+  transition: filter .16s ease, transform .1s ease;
+}
+.compose-actions button:hover { filter: brightness(1.08); }
+.compose-actions button:active { transform: scale(.985); }
+.compose-actions button svg {
+  width: .95rem; height: .95rem;
+  fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+}
+.compose-actions button:disabled { opacity: .55; cursor: default; }
+/* 画像の添付（2026-11-15〜）。送るボタンと同じ並びに置き、塗らない控えめな見た目にする。
+   選んだ画像は本文の下へ小さく並べ、×で外せる */
+.compose-actions .attach-btn {
+  color: var(--blue); background: var(--white); box-shadow: none;
+  border: 1px solid var(--blue-line); padding: .55rem .8rem;
+}
+.compose-actions .attach-btn.has { color: var(--white); background: var(--blue-mid); border-color: var(--blue-mid); }
+.attach-input { display: none; }
+.attach-strip { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .6rem; }
+.attach-strip[hidden] { display: none; }
+.attach-thumb { position: relative; width: 3.6rem; height: 3.6rem; border-radius: .6rem; overflow: hidden; background: var(--soft); border: 1px solid var(--line); }
+.attach-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.attach-thumb button {
+  position: absolute; top: .15rem; right: .15rem; width: 1.35rem; height: 1.35rem; padding: 0;
+  border: 0; border-radius: 999px; background: rgba(21, 21, 26, .62); color: var(--white);
+  font-size: .8rem; line-height: 1; cursor: pointer;
+}
+.attach-badge {
+  flex: none; padding: .08rem .5rem; border-radius: 999px;
+  color: var(--blue-deep); background: var(--blue-soft); font-size: .7rem; font-weight: 700;
+}
+/* 高さのばらつくカードを隙間なく詰めるための多段組み。ダッシュボード（.dbody）と同じ
+   作り・同じ寸法にそろえてある。段数ではなく列幅で指定しているので、画面幅に
+   そのまま追従して最大3段まで自動で増える。Grid だと行の高さが一番背の高いカードに
+   引っ張られて隙間だらけになるため、こちらを選んでいる */
+.cards { columns: 23rem 3; column-gap: 1.25rem; }
+/* トップのテーマのカードと同じ白い面・角丸・影。状態を辺の色の帯で示さない
+   （上辺や左端だけに色を付けるカードは、AIが作った画面に見える定番の型） */
+.card {
+  position: relative;
+  margin-bottom: 1rem; padding: 1rem 1.15rem 1.05rem;
+  border: 1px solid rgba(14, 13, 106, .07); border-radius: 1.1rem;
+  background: var(--white);
+  box-shadow: 0 1px 2px rgba(26, 26, 31, .04), 0 6px 18px rgba(14, 13, 106, .045);
+  transition: box-shadow .2s ease, border-color .2s ease;
+  /* カードが段をまたいで割れると、質問文と承認ボタンが別の段に分かれてしまう */
+  break-inside: avoid; -webkit-column-break-inside: avoid;
+}
+@media (hover: hover) {
+  .card:hover { border-color: rgba(14, 13, 106, .12); box-shadow: 0 1px 2px rgba(26, 26, 31, .04), 0 14px 34px rgba(14, 13, 106, .09); }
+}
+.meta { display: flex; align-items: center; gap: .5rem; min-height: 2rem; margin-bottom: .45rem; }
+.meta .time { margin-left: auto; }
+/* 返事を待っている確認は、トップの未読と同じ小さな丸で示す */
+.card.waiting:not(.request) .meta::before {
+  content: ""; flex: none; width: .42rem; height: .42rem; border-radius: 50%;
+  background: var(--blue-bright); box-shadow: 0 0 0 3px rgba(10, 160, 220, .15);
+}
+.title {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--sub); font-size: .76rem; font-weight: 700; letter-spacing: .02em;
+}
+.headline { margin: 0 0 .35rem; color: var(--ink, #10213a); font-size: 1rem; font-weight: 800; line-height: 1.45; }
+.time { flex: none; color: var(--mut); font-size: .7rem; font-variant-numeric: tabular-nums; }
+/* カード右上の小さな記号ボタン（コピー・削除）。枠を付けず、触れたときだけ面を出す */
+.icon-btn {
+  flex: none; width: 2rem; height: 2rem; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 0; border-radius: .6rem; background: transparent; color: var(--mut);
+  cursor: pointer; transition: background .16s ease, color .16s ease;
+}
+.icon-btn:hover { background: var(--soft); color: var(--ink); }
+.icon-btn:active { transform: scale(.94); }
+.icon-btn:disabled { opacity: .55; cursor: default; }
+.icon-btn svg {
+  width: 1rem; height: 1rem;
+  fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.icon-btn.done { color: var(--success); background: var(--success-soft); }
+/* 削除は1回目で文字の札へ変わり、もう一度押すと消える。指が当たっただけで消さない */
+.icon-btn.armed {
+  width: auto; padding: 0 .65rem; border-radius: 999px;
+  color: var(--gold-deep); background: var(--gold-soft);
+  font-size: .72rem; font-weight: 700; white-space: nowrap;
+}
+/* 本文の囲み。長いものは数行で止め、下端を背景へ溶かしてカードの背丈をそろえる。
+   畳む高さは「質問＋推奨」がひと目で入る程度。超えたときだけ .clamped が付く */
+.body { position: relative; }
+.body.clamped {
+  max-height: 10.5rem; overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent 100%);
+          mask-image: linear-gradient(to bottom, #000 55%, transparent 100%);
+}
+.more {
+  display: inline-flex; align-items: center; gap: .3rem;
+  margin: .35rem 0 0 -.5rem; padding: .3rem .5rem;
+  border: 0; border-radius: .5rem; background: transparent; color: var(--blue);
+  font-size: .76rem; font-weight: 700; cursor: pointer;
+}
+/* display を指定しているので、hidden 属性だけでは消えない */
+.more[hidden] { display: none; }
+.more:hover { background: var(--blue-soft); }
+.more svg {
+  width: .8rem; height: .8rem; transition: transform .2s ease;
+  fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round;
+}
+.more[aria-expanded="true"] svg { transform: rotate(180deg); }
+.question { margin: 0; font-size: .97rem; line-height: 1.7; letter-spacing: .01em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.context { margin: .55rem 0 0; color: var(--sub); font-size: .83rem; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.context a, .question a { color: var(--blue-mid); text-underline-offset: .15em; }
+.recommendation {
+  margin: .75rem 0 0; padding: .7rem .85rem; border-radius: .8rem;
+  color: var(--sub); background: var(--soft); font-size: .83rem; line-height: 1.6;
+}
+.recommendation .label {
+  display: block; margin-bottom: .15rem;
+  color: var(--blue); font-size: .68rem; font-weight: 700; letter-spacing: .06em;
+}
+/* 承認を1行占有させ、その下にコメント欄と送るを置く。3段組みだと段幅が23remしかなく、
+   承認・入力・送るを横一列にすると入力欄が指1本ぶんしか残らない。段数が変わっても
+   同じ形にしておけば、スマホとPCで操作の形が食い違わない */
+.actions { display: grid; grid-template-columns: 1fr auto; gap: .45rem; margin-top: .9rem; }
+.approve { grid-column: 1 / -1; }
+.skip {
+  grid-column: 1 / -1; border: 1px solid var(--line); border-radius: .7rem; background: transparent;
+  color: var(--mut); font: inherit; font-size: .82rem; font-weight: 600; padding: .55rem .8rem; cursor: pointer;
+}
+.skip:hover { background: rgba(0, 0, 0, .04); }
+/* 押し間違えの取り消し。主操作ではないので文字だけの小さなボタンにし、回答の状態表示のすぐ下に置く */
+.undo {
+  display: block; margin-top: .55rem; padding: .35rem 0; border: 0; background: transparent;
+  color: var(--blue); font: inherit; font-size: .76rem; font-weight: 700; cursor: pointer;
+  text-decoration: underline; text-underline-offset: .2em;
+}
+.undo:disabled { color: var(--mut); cursor: default; }
+.approve, .send {
+  min-height: 2.75rem; border: 0; border-radius: .75rem; padding: .6rem .95rem;
+  color: var(--white); cursor: pointer; font-weight: 700; letter-spacing: .02em;
+  transition: filter .16s ease, transform .1s ease;
+}
+.approve:hover, .send:hover { filter: brightness(1.08); }
+.approve:active, .send:active { transform: scale(.985); }
+.approve { background: var(--blue); box-shadow: 0 6px 16px rgba(10, 70, 149, .2); }
+.send { background: var(--ink); }
+.actions input {
+  min-width: 0; min-height: 2.75rem; width: 100%;
+  border: 1px solid transparent; border-radius: .75rem; padding: .6rem .8rem;
+  color: var(--ink); background: var(--soft); font-size: 16px;
+  transition: background .16s ease, border-color .16s ease;
+}
+.actions input:focus { outline: none; border-color: var(--blue-bright); background: var(--white); box-shadow: 0 0 0 3px rgba(10, 160, 220, .15); }
+.actions button:disabled { opacity: .55; cursor: default; }
+.reply {
+  margin: .7rem 0 0; padding: .65rem .85rem; border-radius: .8rem;
+  color: var(--ink); background: var(--blue-soft); font-size: .84rem; line-height: 1.6; white-space: pre-wrap;
+}
+/* 依頼カードでは本文の直後に来るので、自分で上の余白を持つ
+   （確認カードでは間に状況・推奨が挟まるため、これが無くても目立たなかった） */
+.waiting-mac {
+  display: inline-flex; align-items: center; gap: .4rem;
+  margin-top: .75rem; color: var(--mut); font-size: .72rem; font-weight: 600;
+}
+.waiting-mac::before {
+  content: ""; width: .4rem; height: .4rem; border-radius: 50%;
+  background: var(--gold); box-shadow: 0 0 0 3px rgba(240, 178, 31, .18);
+}
+/* ── Claudeからの確認（案A「要点とボタン1つ」2026-11-26〜）。1列で上から順に読んで押す ── */
+#active-cards, #unsure-cards, .history .cards { columns: auto; max-width: 46rem; margin-inline: auto; }
+.card.calm { padding: 1rem 1.2rem; }
+.card.calm .meta { min-height: 1.6rem; margin-bottom: .3rem; }
+.card.calm .title { font-weight: 600; color: var(--mut); }
+.card.calm .headline { margin: 0 0 .15rem; font-size: 1.05rem; }
+.gist {
+  margin: 0; color: var(--sub); font-size: .9rem; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.gist a { color: var(--blue-mid); }
+.card.calm .detail { margin-top: .7rem; padding-top: .7rem; border-top: 1px solid var(--line); }
+.card.calm .detail[hidden] { display: none; }
+.card.calm .detail .question { font-size: .88rem; }
+.card.calm .actions { grid-template-columns: 1fr auto; margin-top: .7rem; }
+.card.calm .actions .send { min-height: 2.6rem; }
+.sub-actions { display: flex; flex-wrap: wrap; gap: .3rem 1.1rem; margin-top: .55rem; }
+.sub-actions button {
+  padding: .3rem 0; border: 0; background: transparent; color: var(--mut);
+  font: inherit; font-size: .76rem; font-weight: 600; cursor: pointer;
+}
+.sub-actions button:hover { color: var(--ink); }
+.sub-actions button:disabled { opacity: .55; cursor: default; }
+.foot { display: flex; align-items: center; gap: .5rem; margin-top: .7rem; }
+.foot .spacer { flex: 1; }
+.foot .more { margin: 0 0 0 -.5rem; font-size: .82rem; }
+.foot .approve { min-height: 2.6rem; padding: .55rem 1.25rem; }
+.foot .skip.half { grid-column: auto; padding: .55rem 1.1rem; min-height: 2.6rem; }
+.foot .waiting-mac { margin-top: 0; }
+/* 「ありません」の1枚だけは段に押し込めず、幅いっぱいの中央に置く */
+.empty {
+  padding: 2.3rem .8rem; text-align: center; color: var(--mut); font-size: .9rem;
+  column-span: all;
+}
+.history { margin-top: 1.4rem; }
+.history details { border-top: 1px solid var(--line); padding-top: .9rem; }
+.history summary {
+  display: inline-flex; align-items: center; gap: .4rem; padding: .35rem .7rem; border-radius: 999px;
+  color: var(--sub); cursor: pointer; font-size: .78rem; font-weight: 600; list-style: none;
+}
+.history summary::-webkit-details-marker { display: none; }
+.history summary::before { content: "›"; display: inline-block; font-size: 1rem; line-height: 1; transition: transform .2s ease; }
+.history details[open] summary::before { transform: rotate(90deg); }
+.history summary:hover { background: var(--white); }
+.history .cards { margin-top: .7rem; opacity: .82; }
+footer {
+  padding: 0 max(var(--gutter), env(safe-area-inset-right))
+           calc(1rem + env(safe-area-inset-bottom))
+           max(var(--gutter), env(safe-area-inset-left));
+  text-align: center;
+  background: var(--soft);
+}
+#pair-button { border: 0; color: var(--mut); background: transparent; font-size: .75rem; cursor: pointer; }
+.pairing {
+  width: min(28rem, calc(100% - 2rem)); padding: 0; border: 0; border-radius: .9rem;
+  box-shadow: 0 20px 60px rgba(14,13,106,.22);
+}
+.pairing::backdrop { background: rgba(14,13,45,.55); }
+.pair-body { padding: 1.1rem; }
+.pair-body h2 { margin: 0 0 .45rem; font-size: 1.1rem; }
+.pair-body p { margin: .35rem 0; color: var(--sub); font-size: .83rem; line-height: 1.55; }
+#pair-code {
+  margin: 1rem 0; padding: .75rem; border-radius: .65rem;
+  color: var(--blue-deep); background: var(--blue-soft); font-size: 1.45rem; font-weight: 800;
+  letter-spacing: .12em; text-align: center;
+}
+.pair-close { width: 100%; min-height: 2.7rem; border: 0; border-radius: .6rem; color: var(--white); background: var(--blue); }
+#toast {
+  /* 上バーが sticky で天井を占めるので、その下端より下に出す（3.4rem + 余白） */
+  display: none; position: sticky; top: calc(var(--safe-top-inset) + 4rem); z-index: 20;
+  width: max-content; max-width: 100%; margin: 0 auto .75rem;
+  padding: .7rem 1rem; border-radius: 999px; color: var(--white); background: var(--ink);
+  font-size: .8rem; pointer-events: none;
+}
+#toast.on { display: block; }
+/* ブレークポイントはトップ（index.html）と同じ 46rem。ここがずれると、
+   タブレット幅で片方だけスマホ表示になって作りが食い違う */
+@media (max-width: 46rem) {
+  html, body {
+    background: var(--safe-top);
+    overflow-x: clip;
+    overscroll-behavior-x: none;
+  }
+  /* Dynamic Island の周りは、幅いっぱい同じ色にする。
+     上端に接する色は theme-color・html の背景・PWAのステータスバーからも決まるが、
+     どれも単色しか置けない。一方 135deg の斜めグラデを細い帯へ敷くと、
+     上端だけで色が左端から右端まで一気に進む（左は濃紺・右は水色）。
+     この「左右で変わる上端」と「単色しか置けない外側」は原理的に一致しないので
+     継ぎはぎに見える。だから縦方向のグラデへ組み替え、斜めのニュアンスは
+     上端まで届かない放射グラデ（右下が中心）で足している。トップと同じ作り */
+  .topbar {
+    background:
+      var(--bar-glow),
+      linear-gradient(
+        to bottom,
+        var(--safe-top) 0,
+        var(--safe-top) calc(var(--safe-top-inset) + .2rem),
+        /* ⚠️ 中間点を % で置かない。% はバー全体（セーフエリア込み）に対する割合なので、
+           ホーム画面Webアプリのように上端の余白が59pxある状態では、単色の終わり(.2rem)と
+           58%がほぼ重なり、2pxで色が急変して「Dynamic Islandだけ別の島」に見える。
+           Safariのタブは余白が小さいので再現せず、PWAでだけ出る（2026-08-13 実機で再現）。
+           セーフエリアの下から測った実寸で置けば、どちらでも同じなだらかさになる */
+        #0862aa calc(var(--safe-top-inset) + 1.9rem),
+        #0aa0dc calc(var(--safe-top-inset) + 3.2rem)
+      );
+  }
+  .topbar-inner { height: 3.2rem; gap: .35rem; }
+  .card { padding: .9rem; }
+  /* カードに「質問＋コメント欄＋承認」が入る最小幅を切ると使えなくなるので 1 段で固定する
+     （ダッシュボードの .dbody と同じ扱い） */
+  .cards { columns: 1; }
+}
+</style>
+<script src="/pull-to-refresh.js" defer></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="/" title="共有くんへ戻る">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5.2 8.2 12l6.8 6.8"/></svg>
+      <span class="label">Claudeとの連絡</span>
+    </a>
+    <span class="brand-meta" id="summary">読み込み中</span>
+    <div class="topbar-actions">
+      <button class="tb-btn" id="refresh" type="button" aria-label="一覧を更新" title="一覧を更新">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6v5h-5M19 11a7 7 0 1 0 .2 5"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <div id="toast" role="status"></div>
+
+  <div class="section-head"><span>Claudeへの依頼</span><span class="count" id="request-count">0件</span></div>
+  <form class="compose" id="compose">
+    <textarea id="compose-text" placeholder="やっておいてほしいことを書く" aria-label="Claudeへの依頼"></textarea>
+    <div class="compose-target-wrap">
+      <input class="compose-target" id="compose-target" type="text" autocomplete="off"
+             placeholder="プロジェクト名（任意）" aria-label="依頼のプロジェクト名">
+      <button class="target-open" id="target-open" type="button" hidden
+              aria-label="過去に使ったプロジェクト名から選ぶ" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+      <ul class="target-list" id="target-list" hidden></ul>
+    </div>
+    <div class="attach-strip" id="attach-strip" hidden></div>
+    <div class="compose-actions">
+      <input class="attach-input" id="attach-input" type="file" accept="image/*" multiple>
+      <button class="attach-btn" id="attach-btn" type="button" aria-label="画像を添付">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M20.5 16l-5-5-7.5 8"/></svg><span id="attach-label">画像</span>
+      </button>
+      <button type="submit" id="compose-send">頼む<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg></button>
+    </div>
+  </form>
+  <p class="compose-hint" id="compose-hint">Macで <strong>/inbox</strong> と打つと、Claudeがここから読み取ります。</p>
+  <div class="cards" id="request-cards"></div>
+
+  <div class="section-head later"><span>Claudeからの確認</span><span class="count" id="active-count">0件</span></div>
+  <div class="cards" id="active-cards"></div>
+
+  <div id="unsure-section" hidden>
+    <div class="section-head later"><span>Claudeが迷った件（要る・要らないを教えてください）</span><span class="count" id="unsure-count">0件</span></div>
+    <div class="cards" id="unsure-cards"></div>
+  </div>
+
+  <section class="history" id="history-section" hidden>
+    <details>
+      <summary>完了したもの</summary>
+      <div class="cards" id="history-cards"></div>
+    </details>
+  </section>
+</main>
+
+<footer><button id="pair-button" type="button">Macを登録</button></footer>
+
+<dialog class="pairing" id="pairing">
+  <div class="pair-body">
+    <h2>Macを登録</h2>
+    <p>Claude Codeとの初回接続に使うコードです。10分で無効になります。</p>
+    <div id="pair-code">発行中…</div>
+    <p>Claude Codeで <strong>/mobile pair このコード</strong> と入力してください。</p>
+    <button class="pair-close" type="button">閉じる</button>
+  </div>
+</dialog>
+<!-- mobile-status.js は読み込まない。あれは個別ページ（/pages/** ほか）の下地を補正する
+     スクリプトで、`body > header` を「ヒーロー」とみなし padding-top を !important で足す
+     （ホーム画面のWebアプリでは +4.5rem＝72px）。インボックスの上バーは body 直下の <header> なので
+     誤爆して、ヘッダーだけが厚くなっていた。トップ（index.html）も読み込んでいない。
+     上端の色はこのページの .topbar と html/body の背景で自前に塗っている -->
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const activeCards = $('active-cards');
+  const requestCards = $('request-cards');
+  const historyCards = $('history-cards');
+  const targetList = $('target-list');
+  // 本人がここから出した依頼。Claudeが送ってくる確認事項とは向きが逆なので、
+  // 同じ一覧に混ぜず、セクションも操作も分ける。
+  const isRequest = (task) => task.source === 'owner';
+  let busy = false;
+
+  const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[char]);
+
+  // エスケープ済みテキスト中の https URL だけをリンク化する。自ドメインはパス表示に縮める。
+  // 除外集合に & を含めるのは、escapeHtml 後の &quot; 等を URL に巻き込まないため。
+  const linkify = (value) => escapeHtml(value).replace(
+    /https:\/\/[^\s<>"'）」、&]+/g,
+    (url) => `<a href="${url}" target="_blank" rel="noopener">${(url.startsWith(`${location.origin}/`) ? url.slice(location.origin.length) : '') || url}</a>`,
+  );
+
+  function toast(message) {
+    const el = $('toast');
+    el.textContent = message;
+    el.classList.add('on');
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => el.classList.remove('on'), 2200);
+  }
+
+  function relativeTime(value) {
+    const diff = Date.now() - new Date(value).getTime();
+    if (!Number.isFinite(diff)) return '';
+    if (diff < 60_000) return 'たった今';
+    if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}分前`;
+    if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}時間前`;
+    return new Date(value).toLocaleDateString('ja-JP', { month: 'numeric', day: 'numeric' });
+  }
+
+  async function sha256(value) {
+    const bytes = new TextEncoder().encode(value);
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  }
+
+  async function api(path, options = {}) {
+    const payloadHeaders = options.body
+      ? { 'content-type': 'application/json', 'x-amz-content-sha256': await sha256(options.body) }
+      : {};
+    const response = await fetch(`/api${path}`, {
+      cache: 'no-store',
+      ...options,
+      headers: { ...payloadHeaders, ...options.headers },
+    });
+    if (response.status === 401) {
+      location.href = `/auth/login?return=${encodeURIComponent(location.pathname)}`;
+      throw new Error('ログインが必要です');
+    }
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.error ?? '通信に失敗しました');
+    return body;
+  }
+
+  const ICON_COPY = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="8.5" width="11" height="11" rx="2.4"/><path d="M15.5 8.5V6.9a2.4 2.4 0 0 0-2.4-2.4H6.9a2.4 2.4 0 0 0-2.4 2.4v6.2a2.4 2.4 0 0 0 2.4 2.4h1.6"/></svg>';
+  const ICON_CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>';
+  const ICON_TRASH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 7h15M9.5 7V5.2c0-.4.3-.7.7-.7h3.6c.4 0 .7.3.7.7V7M6.5 7l.8 11.3c.1.7.6 1.2 1.3 1.2h6.8c.7 0 1.2-.5 1.3-1.2L17.5 7"/></svg>';
+  const ICON_CHEVRON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+
+  // 「続きを表示」で開いたカード。60秒ごとの読み直しで畳み直されると、読んでいる途中で閉じてしまう
+  const expanded = new Set();
+
+  // iOS のホーム画面アプリでも Clipboard API は使えるが、権限や非HTTPSで弾かれたときのために
+  // 選択してコピーする古い経路を残す
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.cssText = 'position:absolute;left:-9999px;top:0;font-size:16px';
+      document.body.append(area);
+      area.select();
+      const ok = document.execCommand('copy');
+      area.remove();
+      return ok;
+    }
+  }
+
+  // コピーするのは本文（依頼文・質問）と状況説明。手で貼り付けて使う先は、たいてい本文そのもの
+  const copyBody = (task) => [task.question, task.context].map((v) => String(v ?? '').trim()).filter(Boolean).join('\n\n');
+
+  // ルーチンが件名の先頭に付ける印（routine-notify-cards.py）。サーバーの種別を増やさずに見分ける
+  const UNSURE_MARK = /^【迷った件】\s*/;
+  const isUnsure = (task) => /^\[[^\]]+\]\s*【迷った件】/.test(String(task.title ?? ''));
+
+  function taskCard(task) {
+    const request = isRequest(task);
+    // Claudeからの確認は、件名・要点・主ボタンだけを見せる形（confirmCard）で組む
+    if (!request) return confirmCard(task);
+    const card = document.createElement('article');
+    card.className = `card ${task.status}${request ? ' request' : ''}`;
+    card.dataset.id = task.id;
+    // run＝承認すると Claude が実行する、todo＝本人の作業でボタンは「済んだ」の合図
+    const kind = request ? '' : (task.kind || '');
+    if (kind) card.dataset.kind = kind;
+    // 迷った件＝ルーチンが「上げるべきか判断がつかなかった」件。本人の「要る／要らない」を次の巡回の判断材料にする
+    const unsure = isUnsure(task);
+    const recommendationLabel = unsure ? '迷った理由'
+      : kind === 'run' ? '承認するとClaudeがやること'
+      : kind === 'todo' ? 'やること' : 'Claudeの推奨';
+    const recommendation = task.recommendation
+      ? `<div class="recommendation"><span class="label">${recommendationLabel}</span>${linkify(task.recommendation)}</div>`
+      : '';
+    const kindBadge = unsure ? '<span class="kind-badge unsure">迷った件</span>'
+      : kind === 'run' ? '<span class="kind-badge run">承認で実行</span>'
+      : kind === 'todo' ? '<span class="kind-badge todo">あなたの番</span>' : '';
+    const context = task.context ? `<p class="context">${linkify(task.context)}</p>` : '';
+    // 「済んだ」は返事の文ではないので、返事の枠に「承認」と出さない
+    const response = task.responseText && !(kind === 'todo' && task.responseKind === 'approve')
+      ? `<div class="reply">${escapeHtml(task.responseText)}</div>`
+      : '';
+    // 依頼の見出しは本文の先頭から機械的に作っているので、本文と並べると同じ文が2度出る
+    // 種類つき（ルーチンの1件1枚）のカードは、件名そのものが主役。上の行は「[朝の巡回]」だけにして、
+    // 件名は本文の先頭へ折り返して出す（スマホ幅だとバッジと並んで件名が切れていた）
+    const routineTitle = kind ? String(task.title ?? '').match(/^\[([^\]]+)\]\s*(.*)$/s) : null;
+    const heading = request ? ''
+      : routineTitle ? `<span class="title">${escapeHtml(routineTitle[1])}</span>`
+      : `<span class="title">${escapeHtml(task.title)}</span>`;
+    const headline = kind
+      ? `<p class="headline">${escapeHtml((routineTitle ? routineTitle[2] : task.title).replace(UNSURE_MARK, ''))}</p>` : '';
+    const target = request && task.target
+      ? `<span class="target-badge" title="${escapeHtml(task.target)}">${escapeHtml(task.target)}</span>`
+      : '';
+    const attachLabels = request
+      ? [task.attachmentText ? '全文つき' : '', task.attachmentCount ? `画像${Number(task.attachmentCount)}枚` : ''].filter(Boolean) : [];
+    const attachBadge = attachLabels.length > 0
+      ? `<span class="attach-badge">${attachLabels.join('・')}</span>` : '';
+    card.innerHTML = `
+      <div class="meta">
+        ${kindBadge}${heading}${target}${attachBadge}
+        <span class="time">${relativeTime(task.updatedAt)}</span>
+      </div>
+      <div class="body">
+        ${headline}<p class="question">${linkify(task.question)}</p>
+        ${context}${recommendation}${response}
+      </div>
+    `;
+
+    const copy = document.createElement('button');
+    copy.className = 'icon-btn copy';
+    copy.type = 'button';
+    copy.innerHTML = ICON_COPY;
+    copy.title = '本文をコピー';
+    copy.setAttribute('aria-label', '本文をコピー');
+    copy.addEventListener('click', async () => {
+      const ok = await copyText(copyBody(task));
+      toast(ok ? 'コピーしました' : 'コピーできませんでした');
+      if (!ok) return;
+      copy.innerHTML = ICON_CHECK;
+      copy.classList.add('done');
+      clearTimeout(copy.timer);
+      copy.timer = setTimeout(() => { copy.innerHTML = ICON_COPY; copy.classList.remove('done'); }, 1600);
+    });
+
+    // 追跡が不要になったカードを消す。指が当たっただけで消えないよう、1回目は確認へ変わる。
+    const discard = document.createElement('button');
+    discard.className = 'icon-btn discard';
+    discard.type = 'button';
+    discard.innerHTML = ICON_TRASH;
+    discard.title = '削除';
+    discard.setAttribute('aria-label', 'この項目を削除する');
+    let armed = false;
+    const disarm = () => {
+      armed = false;
+      discard.innerHTML = ICON_TRASH;
+      discard.classList.remove('armed');
+    };
+    discard.addEventListener('click', async () => {
+      if (busy) return;
+      if (!armed) {
+        armed = true;
+        discard.textContent = '削除する？';
+        discard.classList.add('armed');
+        clearTimeout(discard.timer);
+        discard.timer = setTimeout(disarm, 5000);
+        return;
+      }
+      clearTimeout(discard.timer);
+      busy = true;
+      discard.disabled = true;
+      try {
+        await api(`/reviews/${encodeURIComponent(task.id)}`, { method: 'DELETE' });
+        toast('削除しました');
+        await load();
+      } catch (error) {
+        toast(error.message);
+        discard.disabled = false;
+        disarm();
+      } finally {
+        busy = false;
+      }
+    });
+    card.querySelector('.meta').append(copy, discard);
+
+    const more = document.createElement('button');
+    more.className = 'more';
+    more.type = 'button';
+    more.hidden = true;
+    more.addEventListener('click', () => {
+      const body = card.querySelector('.body');
+      const open = body.classList.toggle('clamped') === false;
+      if (open) expanded.add(task.id); else expanded.delete(task.id);
+      setMoreLabel(more, open);
+    });
+    card.querySelector('.body').after(more);
+
+    // 依頼は自分が書いたものなので、承認もコメントも要らない。Macが拾うのを待つだけ。
+    if (request) {
+      if (task.status !== 'completed') {
+        const waiting = document.createElement('div');
+        waiting.className = 'waiting-mac';
+        waiting.textContent = 'Macでの取り込み待ち';
+        card.append(waiting);
+      }
+      return card;
+    }
+
+    if (task.status === 'waiting') {
+      const actions = document.createElement('div');
+      actions.className = 'actions';
+      const approve = document.createElement('button');
+      approve.className = 'approve'; approve.type = 'button';
+      approve.textContent = kind === 'todo' ? '済んだ' : kind === 'run' ? '承認して任せる' : '承認';
+      const input = document.createElement('input');
+      input.type = 'text'; input.placeholder = 'コメントを入力'; input.autocomplete = 'off';
+      input.setAttribute('aria-label', 'コメント');
+      const send = document.createElement('button');
+      send.className = 'send'; send.type = 'button'; send.textContent = '送る';
+      // ルーチンのカードだけ「スルー」を出す。押すとその場で消え、次の巡回が同じ種類を上げない材料にする
+      const skip = document.createElement('button');
+      skip.className = 'skip'; skip.type = 'button'; skip.textContent = 'スルー（今後この種類は不要）';
+
+      const respond = async (responseKind) => {
+        if (busy) return;
+        // スルーは文面も送る。サーバーが skip を知らない版でも「スルー」というコメントとして届き、Mac 側が閉じる
+        const text = responseKind === 'skip' ? 'スルー' : input.value.trim();
+        if (responseKind === 'comment' && !text) { input.focus(); return; }
+        busy = true; approve.disabled = true; send.disabled = true; input.disabled = true; skip.disabled = true;
+        try {
+          await api(`/reviews/${encodeURIComponent(task.id)}/respond`, {
+            method: 'POST', body: JSON.stringify({ kind: responseKind, text }),
+          });
+          toast(unsure ? '受け取りました。次の巡回から反映します'
+            : responseKind === 'skip' ? 'スルーしました。今後この種類は上げません'
+            : responseKind !== 'approve' ? 'コメントを送りました'
+            : kind === 'todo' ? '済んだと記録しました'
+            : kind === 'run' ? '承認しました。次に /inbox を打つと実行します' : '承認しました');
+          await load();
+        } catch (error) {
+          toast(error.message);
+          approve.disabled = false; send.disabled = false; input.disabled = false; skip.disabled = false;
+        } finally { busy = false; }
+      };
+      approve.addEventListener('click', () => respond('approve'));
+      send.addEventListener('click', () => respond('comment'));
+      input.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); respond('comment'); }
+      });
+      skip.addEventListener('click', () => respond('skip'));
+      actions.append(approve, input, send);
+      if (unsure) {
+        // 迷った件は「要る／要らない」の2択。理由を書きたいときだけコメント欄に書いてから押す
+        const verdict = (label, cls) => {
+          const b = document.createElement('button');
+          b.className = cls; b.type = 'button'; b.textContent = label;
+          b.addEventListener('click', async () => {
+            const note = input.value.trim();
+            input.value = label.startsWith('要らない') ? `要らない${note ? `：${note}` : ''}` : `要る${note ? `：${note}` : ''}`;
+            await respond('comment');
+          });
+          return b;
+        };
+        input.placeholder = '理由があれば（任意）';
+        actions.replaceChildren(verdict('要る', 'approve half'), verdict('要らない', 'skip half'), input);
+        actions.classList.add('verdict');
+      } else if (kind) actions.append(skip);
+      card.append(actions);
+    } else if (task.status === 'answered') {
+      const waiting = document.createElement('div');
+      waiting.className = 'waiting-mac';
+      waiting.textContent = unsure ? '受け取りました。次の巡回から反映します（数分で消えます）'
+        : task.responseText === 'スルー' ? 'スルー済み（数分で消えます）'
+        : kind === 'todo' && task.responseKind === 'approve' ? '済み（次の巡回で片付きます）' : 'Macでの取り込み待ち';
+      card.append(waiting);
+    }
+    // 押し間違えの取り消し。条件はサーバーの canReopen と同じ（Macが拾った後でも、作業を伴わない合図なら戻せる）
+    if (canReopen(task)) card.append(undoButton(task));
+    return card;
+  }
+
+  // ── Claudeからの確認のカード（要点とボタン1つ）──
+  // 閉じた状態で見せるのは件名・要点1行・主ボタンだけ。経緯・やること・コメント・スルー・コピー・削除は
+  // 「詳しく」の中へ寄せる。全部を開いたまま3段組みに並べると、1枚の半分が操作になり、承認のたびに
+  // 本文を自分で要約し直すことになっていた
+  const GIST_LEN = 90;
+  function gistOf(task) {
+    const own = String(task.gist ?? '').trim();
+    if (own) return { text: own, own: true };
+    // 要点の欄が無い古いカードは、本文の先頭を代わりに出す（2行で切れる）
+    return { text: String(task.question ?? '').trim(), own: false };
+  }
+
+  function confirmCard(task) {
+    const card = document.createElement('article');
+    card.className = `card calm ${task.status}`;
+    card.dataset.id = task.id;
+    const kind = task.kind || '';
+    if (kind) card.dataset.kind = kind;
+    const unsure = isUnsure(task);
+    const routineTitle = String(task.title ?? '').match(/^\[([^\]]+)\]\s*(.*)$/s);
+    const tag = routineTitle ? routineTitle[1] : '';
+    const headline = (routineTitle ? routineTitle[2] : String(task.title ?? '')).replace(UNSURE_MARK, '');
+    const kindBadge = unsure ? '<span class="kind-badge unsure">迷った件</span>'
+      : kind === 'run' ? '<span class="kind-badge run">任せる</span>'
+      : kind === 'todo' ? '<span class="kind-badge todo">あなたの番</span>' : '';
+    const gist = gistOf(task);
+    const question = String(task.question ?? '').trim();
+    // 要点が本文そのもので、本文が短ければ「詳しく」に同じ文を2度出さない
+    const showQuestion = gist.own || question.length > GIST_LEN || question.includes('\n');
+    const recommendationLabel = unsure ? '迷った理由'
+      : kind === 'run' ? '承認するとClaudeがやること'
+      : kind === 'todo' ? 'やること' : 'Claudeの推奨';
+    const response = task.responseText && !(kind === 'todo' && task.responseKind === 'approve')
+      ? `<div class="reply">${escapeHtml(task.responseText)}</div>` : '';
+    card.innerHTML = `
+      <div class="meta">
+        ${kindBadge}${tag ? `<span class="title">${escapeHtml(tag)}</span>` : ''}
+        <span class="time">${relativeTime(task.updatedAt)}</span>
+      </div>
+      <p class="headline">${escapeHtml(headline)}</p>
+      ${gist.text ? `<p class="gist">${linkify(gist.text)}</p>` : ''}
+      <div class="detail" hidden>
+        ${showQuestion && question ? `<p class="question">${linkify(question)}</p>` : ''}
+        ${task.context ? `<p class="context">${linkify(task.context)}</p>` : ''}
+        ${task.recommendation ? `<div class="recommendation"><span class="label">${recommendationLabel}</span>${linkify(task.recommendation)}</div>` : ''}
+        ${response}
+      </div>
+      <div class="foot"></div>
+    `;
+    const detail = card.querySelector('.detail');
+    const foot = card.querySelector('.foot');
+
+    // 詳しくの中の小さな文字の操作（スルー・コピー・削除）
+    const sub = document.createElement('div');
+    sub.className = 'sub-actions';
+    const subButton = (label, cls) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = cls; b.textContent = label;
+      sub.append(b);
+      return b;
+    };
+
+    const toggle = document.createElement('button');
+    toggle.type = 'button'; toggle.className = 'more';
+    const setOpen = (open) => {
+      detail.hidden = !open;
+      card.classList.toggle('open', open);
+      if (open) expanded.add(task.id); else expanded.delete(task.id);
+      toggle.innerHTML = `${open ? '閉じる' : '詳しく'}${ICON_CHEVRON}`;
+      toggle.setAttribute('aria-expanded', String(open));
+    };
+    toggle.addEventListener('click', () => setOpen(detail.hidden));
+    foot.append(toggle);
+    const spacer = document.createElement('span');
+    spacer.className = 'spacer';
+    foot.append(spacer);
+
+    if (task.status === 'waiting') {
+      const approve = document.createElement('button');
+      approve.className = 'approve'; approve.type = 'button';
+      approve.textContent = kind === 'todo' ? '済んだ' : kind === 'run' ? '承認して任せる' : '承認';
+      const reply = document.createElement('div');
+      reply.className = 'actions';
+      const input = document.createElement('input');
+      input.type = 'text'; input.placeholder = unsure ? '理由があれば（任意）' : 'コメントを入力'; input.autocomplete = 'off';
+      input.setAttribute('aria-label', 'コメント');
+      const send = document.createElement('button');
+      send.className = 'send'; send.type = 'button'; send.textContent = '送る';
+      reply.append(input, send);
+      detail.append(reply);
+      const skip = kind && !unsure ? subButton('スルー（今後この種類は不要）', 'skip') : null;
+      const controls = () => [approve, send, input, skip, ...foot.querySelectorAll('button.half')].filter(Boolean);
+
+      const respond = async (responseKind) => {
+        if (busy) return;
+        const text = responseKind === 'skip' ? 'スルー' : input.value.trim();
+        if (responseKind === 'comment' && !text) { setOpen(true); input.focus(); return; }
+        busy = true; controls().forEach((el) => { el.disabled = true; });
+        try {
+          await api(`/reviews/${encodeURIComponent(task.id)}/respond`, {
+            method: 'POST', body: JSON.stringify({ kind: responseKind, text }),
+          });
+          toast(unsure ? '受け取りました。次の巡回から反映します'
+            : responseKind === 'skip' ? 'スルーしました。今後この種類は上げません'
+            : responseKind !== 'approve' ? 'コメントを送りました'
+            : kind === 'todo' ? '済んだと記録しました'
+            : kind === 'run' ? '承認しました。次に /inbox を打つと実行します' : '承認しました');
+          await load();
+        } catch (error) {
+          toast(error.message);
+          controls().forEach((el) => { el.disabled = false; });
+        } finally { busy = false; }
+      };
+      send.addEventListener('click', () => respond('comment'));
+      input.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); respond('comment'); }
+      });
+      if (skip) skip.addEventListener('click', () => respond('skip'));
+      if (unsure) {
+        // 迷った件は「要る／要らない」の2択。理由はコメント欄（詳しくの中）に書いてから押す
+        for (const label of ['要らない', '要る']) {
+          const b = document.createElement('button');
+          b.type = 'button'; b.className = label === '要る' ? 'approve half' : 'skip half'; b.textContent = label;
+          b.addEventListener('click', async () => {
+            const note = input.value.trim();
+            input.value = `${label}${note ? `：${note}` : ''}`;
+            await respond('comment');
+          });
+          foot.append(b);
+        }
+      } else {
+        approve.addEventListener('click', () => respond('approve'));
+        foot.append(approve);
+      }
+    } else if (task.status === 'answered') {
+      const waiting = document.createElement('span');
+      waiting.className = 'waiting-mac';
+      waiting.textContent = unsure ? '受け取りました（数分で消えます）'
+        : task.responseText === 'スルー' ? 'スルー済み（数分で消えます）'
+        : kind === 'todo' && task.responseKind === 'approve' ? '済み（次の巡回で片付きます）' : 'Macでの取り込み待ち';
+      foot.append(waiting);
+    }
+
+    const copy = subButton('本文をコピー', 'link-btn');
+    copy.addEventListener('click', async () => {
+      const ok = await copyText(copyBody(task));
+      toast(ok ? 'コピーしました' : 'コピーできませんでした');
+    });
+    const discard = subButton('削除', 'link-btn');
+    let armed = false;
+    discard.addEventListener('click', async () => {
+      if (busy) return;
+      // 指が当たっただけで消えないよう、1回目は確認へ変わる
+      if (!armed) {
+        armed = true; discard.textContent = 'もう一度押すと削除';
+        clearTimeout(discard.timer);
+        discard.timer = setTimeout(() => { armed = false; discard.textContent = '削除'; }, 5000);
+        return;
+      }
+      clearTimeout(discard.timer);
+      busy = true; discard.disabled = true;
+      try {
+        await api(`/reviews/${encodeURIComponent(task.id)}`, { method: 'DELETE' });
+        toast('削除しました');
+        await load();
+      } catch (error) {
+        toast(error.message);
+        discard.disabled = false; armed = false; discard.textContent = '削除';
+      } finally { busy = false; }
+    });
+    detail.append(sub);
+    if (canReopen(task)) card.append(undoButton(task));
+    setOpen(expanded.has(task.id));
+    return card;
+  }
+
+  function canReopen(task) {
+    if (!task.responseKind || task.source === 'owner') return false;
+    if (task.status === 'answered') return true;
+    if (task.status !== 'completed') return false;
+    return task.responseKind === 'skip' || task.responseText === 'スルー'
+      || (task.kind === 'todo' && task.responseKind === 'approve') || isUnsure(task);
+  }
+
+  function undoButton(task) {
+    const undo = document.createElement('button');
+    undo.className = 'undo'; undo.type = 'button';
+    undo.textContent = task.responseText ? `「${task.responseText.slice(0, 20)}」を取り消す` : '回答を取り消す';
+    undo.addEventListener('click', async () => {
+      if (busy) return;
+      busy = true; undo.disabled = true;
+      try {
+        await api(`/reviews/${encodeURIComponent(task.id)}/reopen`, { method: 'POST', body: '{}' });
+        toast('取り消しました。もう一度選べます');
+        await load();
+      } catch (error) {
+        toast(error.message);
+        undo.disabled = false;
+      } finally { busy = false; }
+    });
+    return undo;
+  }
+
+  function setMoreLabel(button, open) {
+    button.innerHTML = `${open ? '閉じる' : '続きを表示'}${ICON_CHEVRON}`;
+    button.setAttribute('aria-expanded', String(open));
+  }
+
+  // 畳むかどうかは描画後の実寸で決める。文字数で決めると、段幅（1段〜3段）や改行の多さで
+  // 「短いのに畳まれる」「長いのに畳まれない」が起きる。開いているカードは測らずそのまま残す
+  const CLAMP_PX = () => parseFloat(getComputedStyle(document.documentElement).fontSize) * 10.5;
+  function measureClamps() {
+    const limit = CLAMP_PX();
+    for (const card of document.querySelectorAll('.card')) {
+      const body = card.querySelector('.body');
+      const more = card.querySelector('.more');
+      if (!body || !more) continue;
+      // ルーチンの1件1枚のカードは短く書かせている。畳むと「やること」とリンクがボタンの下に隠れるので畳まない
+      if (card.dataset.kind) { body.classList.remove('clamped'); more.hidden = true; continue; }
+      const open = expanded.has(card.dataset.id);
+      body.classList.remove('clamped');
+      const tall = body.scrollHeight > limit + 24;
+      more.hidden = !tall;
+      if (!tall) continue;
+      if (!open) body.classList.add('clamped');
+      setMoreLabel(more, open);
+    }
+  }
+  let measureTimer;
+  window.addEventListener('resize', () => {
+    clearTimeout(measureTimer);
+    measureTimer = setTimeout(measureClamps, 150);
+  });
+
+  function emptyNote(text) {
+    const empty = document.createElement('div');
+    empty.className = 'empty';
+    empty.textContent = text;
+    return empty;
+  }
+
+  function render(items) {
+    const open = items.filter((item) => item.status !== 'completed');
+    const completed = items.filter((item) => item.status === 'completed');
+    const requests = open.filter(isRequest);
+    const unsureItems = open.filter((item) => !isRequest(item) && isUnsure(item));
+    const active = open.filter((item) => !isRequest(item) && !isUnsure(item));
+    $('unsure-cards').replaceChildren(...unsureItems.map(taskCard));
+    $('unsure-count').textContent = `${unsureItems.length}件`;
+    $('unsure-section').hidden = unsureItems.length === 0;
+
+    requestCards.replaceChildren(...requests.map(taskCard));
+    activeCards.replaceChildren(...active.map(taskCard));
+    historyCards.replaceChildren(...completed.map(taskCard));
+    $('request-count').textContent = `${requests.length}件`;
+    $('active-count').textContent = `${active.length}件`;
+    $('history-section').hidden = completed.length === 0;
+
+    // 上バーの1行は、まず自分が出した依頼の残りを伝える。確認待ちより先に知りたい情報のため。
+    $('summary').textContent = requests.length > 0
+      ? `依頼 ${requests.length}件がMac待ち`
+      : (active.length === 0
+        ? 'いま対応するものはありません'
+        : `確認待ち ${active.filter((item) => item.status === 'waiting').length}件`);
+
+    if (requests.length === 0) requestCards.append(emptyNote('Macへ渡す依頼はありません'));
+    if (active.length === 0) activeCards.append(emptyNote('Claudeからの確認はありません'));
+
+    renderTargetOptions(items);
+    requestAnimationFrame(measureClamps);
+  }
+
+  // プロジェクト名の候補は、過去に自分が実際に打った値だけから作る。決め打ちの一覧を持たないので、
+  // 案件が増えても手入れが要らず、使わなくなった名前は自然に落ちていく。
+  // 並びは「よく使う順、同数なら新しい順」。完了済みも数えるのは、
+  // 取り込み済みの依頼こそ実績として候補に残したいため。
+  function renderTargetOptions(items) {
+    const used = new Map();
+    for (const item of items) {
+      if (!isRequest(item)) continue;
+      const value = String(item.target ?? '').trim();
+      if (!value) continue;
+      const prev = used.get(value) ?? { count: 0, at: '' };
+      used.set(value, {
+        count: prev.count + 1,
+        at: String(item.createdAt ?? '') > prev.at ? String(item.createdAt ?? '') : prev.at,
+      });
+    }
+    const top = [...used.entries()]
+      .sort((a, b) => b[1].count - a[1].count || b[1].at.localeCompare(a[1].at))
+      .slice(0, 8)
+      .map(([value]) => value);
+
+    // 履歴が無いうちは▼自体を出さない。押しても空のリストが開くだけで、
+    // 何か壊れているように見える
+    $('target-open').hidden = top.length === 0;
+    if (top.length === 0) closeTargetList();
+
+    targetList.replaceChildren(...top.map((value) => {
+      const option = document.createElement('button');
+      option.className = 'target-option';
+      option.type = 'button';
+      option.textContent = value;
+      option.addEventListener('click', () => {
+        $('compose-target').value = value;
+        closeTargetList();
+      });
+      const row = document.createElement('li');
+      row.append(option);
+      return row;
+    }));
+  }
+
+  function closeTargetList() {
+    targetList.hidden = true;
+    $('target-open').setAttribute('aria-expanded', 'false');
+  }
+
+  function toggleTargetList() {
+    const open = targetList.hidden;
+    targetList.hidden = !open;
+    $('target-open').setAttribute('aria-expanded', String(open));
+  }
+
+  // ── 画像の添付 ──
+  // 選んだ画像は送る前に端末の中で JPEG へ描き直す。理由は3つ：
+  // ① iPhone の写真の標準形式（HEIC）は Claude Code が読めない
+  // ② 長辺を縮めて送る量を減らす（スクショの文字が読める 2000px を上限にする）
+  // ③ 描き直すと位置情報などの撮影データが落ちる
+  const MAX_ATTACH = 20;
+  const MAX_EDGE = 2000;
+  let attachments = [];
+
+  function renderAttachments() {
+    const strip = $('attach-strip');
+    strip.hidden = attachments.length === 0;
+    strip.replaceChildren(...attachments.map((item, index) => {
+      const thumb = document.createElement('div');
+      thumb.className = 'attach-thumb';
+      const img = document.createElement('img');
+      img.src = item.preview;
+      img.alt = '';
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.textContent = '×';
+      remove.setAttribute('aria-label', 'この画像を外す');
+      remove.addEventListener('click', () => {
+        URL.revokeObjectURL(item.preview);
+        attachments.splice(index, 1);
+        renderAttachments();
+      });
+      thumb.append(img, remove);
+      return thumb;
+    }));
+    const button = $('attach-btn');
+    button.classList.toggle('has', attachments.length > 0);
+    $('attach-label').textContent = attachments.length > 0 ? `${attachments.length}枚` : '画像';
+    $('compose-hint').innerHTML = attachments.length > 0
+      ? '本文が空なら画像だけをMacへ送ります。Macで「スマホの画像見て」と言うと取り込みます。'
+      : 'Macで <strong>/inbox</strong> と打つと、Claudeがここから読み取ります。';
+  }
+
+  function pickAttachments(event) {
+    const files = [...(event.target.files ?? [])].filter((file) => file.type.startsWith('image/') || !file.type);
+    event.target.value = '';
+    const room = MAX_ATTACH - attachments.length;
+    if (files.length > room) toast(`画像は${MAX_ATTACH}枚までです`);
+    for (const file of files.slice(0, Math.max(room, 0))) {
+      attachments.push({ file, preview: URL.createObjectURL(file) });
+    }
+    renderAttachments();
+  }
+
+  async function decodeImage(file) {
+    if ('createImageBitmap' in window) {
+      try { return await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch { /* 下の経路へ */ }
+    }
+    const url = URL.createObjectURL(file);
+    try {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      return img;
+    } finally { URL.revokeObjectURL(url); }
+  }
+
+  async function toJpeg(file) {
+    const image = await decodeImage(file);
+    const width = image.width;
+    const height = image.height;
+    const scale = Math.min(1, MAX_EDGE / Math.max(width, height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const ctx = canvas.getContext('2d');
+    // 透過PNGの透明部分が黒くならないよう白を敷く
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    image.close?.();
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.86));
+    if (!blob) throw new Error('画像を変換できませんでした');
+    return blob;
+  }
+
+  // 依頼の表に入れる本文の上限（サーバーの検査と同じ）。超えた分は全文を .txt で添える
+  const QUESTION_MAX = 2000;
+  const EXCERPT_CHARS = 300;
+
+  /** 長い依頼の本文を、表に入れる抜粋にする（全文は添付の .txt にある） */
+  function excerptOf(text) {
+    return `${text.slice(0, EXCERPT_CHARS)}…\n\n（全${text.length.toLocaleString()}字。全文は添付のテキストにあります）`;
+  }
+
+  /** 選んだ画像（と長い本文の全文）を一時置き場へ送り、束の ID を返す */
+  async function uploadAttachments(progress, fullText = '') {
+    const { batchId, uploads } = await api('/uploads', {
+      method: 'POST', body: JSON.stringify({ count: attachments.length, ...(fullText ? { text: true } : {}) }),
+    });
+    let sent = 0;
+    if (fullText) {
+      progress('全文を送信中');
+      const textUpload = uploads[uploads.length - 1];
+      const form = new FormData();
+      for (const [name, value] of Object.entries(textUpload.fields)) form.append(name, value);
+      form.append('file', new Blob([fullText], { type: 'text/plain;charset=utf-8' }), 'text.txt');
+      const response = await fetch(textUpload.url, { method: 'POST', body: form });
+      // 全文が届かないまま抜粋だけの依頼を置くと中身が欠けるので、ここで止める
+      if (!response.ok) throw new Error('全文を送れませんでした。電波の良い所でもう一度送ってください');
+    }
+    for (const [index, item] of attachments.entries()) {
+      progress(`画像を送信中 ${index + 1}/${attachments.length}`);
+      try {
+        const blob = await toJpeg(item.file);
+        const form = new FormData();
+        for (const [name, value] of Object.entries(uploads[index].fields)) form.append(name, value);
+        form.append('file', blob, `${String(index + 1).padStart(2, '0')}.jpg`);
+        const response = await fetch(uploads[index].url, { method: 'POST', body: form });
+        if (response.ok) sent += 1;
+      } catch { /* 変換や送信に失敗した1枚は飛ばす。届かなかった分は commit が数え直して外す */ }
+    }
+    if (attachments.length > 0 && sent === 0) throw new Error('画像を送れませんでした。電波の良い所でもう一度送ってください');
+    const result = await api(`/uploads/${batchId}/commit`, { method: 'POST', body: JSON.stringify({}) });
+    return { batchId, count: result.count - (fullText ? 1 : 0), missing: result.missing };
+  }
+
+  async function submitRequest(event) {
+    event.preventDefault();
+    if (busy) return;
+    const field = $('compose-text');
+    const text = field.value.trim();
+    if (!text && attachments.length === 0) { field.focus(); return; }
+    const targetField = $('compose-target');
+    const target = targetField.value.trim();
+    const send = $('compose-send');
+    const sendLabel = send.firstChild.textContent;
+    busy = true; send.disabled = true; field.disabled = true; $('attach-btn').disabled = true;
+    try {
+      let batch = null;
+      const long = text.length > QUESTION_MAX;
+      if (attachments.length > 0 || long) {
+        batch = await uploadAttachments((message) => { send.firstChild.textContent = message; }, long ? text : '');
+      }
+      const missingNote = batch?.missing ? `（${batch.missing}枚は届きませんでした）` : '';
+      if (text) {
+        await api('/reviews', {
+          method: 'POST',
+          body: JSON.stringify({ question: long ? excerptOf(text) : text, target, ...(batch ? { attachmentBatch: batch.batchId } : {}) }),
+        });
+        const parts = [long ? `全文${text.length.toLocaleString()}字` : '', batch?.count ? `画像${batch.count}枚` : ''].filter(Boolean);
+        toast(`Claudeへの依頼を置きました${parts.length > 0 ? `（${parts.join('・')}）` : ''}${target ? `（${target}）` : ''}${missingNote}`);
+      } else {
+        toast(`画像${batch.count}枚をMacへ送りました${missingNote}`);
+      }
+      field.value = '';
+      // プロジェクト名は毎回消す。連続で投げる依頼が同じ案件とは限らず、
+      // 前の指定が残っていると気づかないまま別案件へ付いてしまう
+      targetField.value = '';
+      for (const item of attachments) URL.revokeObjectURL(item.preview);
+      attachments = [];
+      renderAttachments();
+      await load();
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      send.firstChild.textContent = sendLabel;
+      busy = false; send.disabled = false; field.disabled = false; $('attach-btn').disabled = false;
+    }
+  }
+
+  async function load() {
+    $('refresh').disabled = true;
+    try {
+      const result = await api('/reviews');
+      render(result.items ?? []);
+    } catch (error) {
+      $('summary').textContent = '読み込みに失敗しました';
+      toast(error.message);
+    } finally { $('refresh').disabled = false; }
+  }
+
+  $('refresh').addEventListener('click', load);
+  $('history-section').querySelector('details').addEventListener('toggle', measureClamps);
+  $('compose').addEventListener('submit', submitRequest);
+  $('attach-btn').addEventListener('click', () => $('attach-input').click());
+  $('attach-input').addEventListener('change', pickAttachments);
+  $('target-open').addEventListener('click', toggleTargetList);
+  // 候補リストを開いたまま他所を触ったら閉じる。開きっぱなしだと下のカードが隠れる
+  document.addEventListener('click', (event) => {
+    if (!targetList.hidden && !event.target.closest('.compose-target-wrap')) closeTargetList();
+  });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+  // 打っている最中に下の一覧が組み替わるとレイアウトが動いて打ちにくい
+  setInterval(() => {
+    if (!document.hidden && !busy && !$('compose-text').value.trim() && attachments.length === 0) load();
+  }, 60_000);
+
+  const pairing = $('pairing');
+  $('pair-button').addEventListener('click', async () => {
+    $('pair-code').textContent = '発行中…';
+    pairing.showModal();
+    try {
+      const result = await api('/pairings', { method: 'POST', body: '{}' });
+      $('pair-code').textContent = result.code;
+    } catch (error) {
+      $('pair-code').textContent = '発行できませんでした';
+      toast(error.message);
+    }
+  });
+  pairing.querySelector('.pair-close').addEventListener('click', () => pairing.close());
+  load();
+})();
+</script>
+</body>
+</html>

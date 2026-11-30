@@ -1,0 +1,25 @@
+/* navy：テーマを足すときの見本。:root[data-brief="<名前>"] にトークンの値を書く。
+   インスタンスの instance.json に "themesDir" を書き、その中の page/<名前>.css に置くと、既定スタイルシートの末尾へ足される。
+   画面の枠のテーマは shell/<名前>.css（エンジンの shell/themes/glass.css が見本）。 */
+:root[data-brief="navy"]{
+  --blue-deep:#101c3a; --blue:#1e3a8a; --blue-mid:#1d4ed8; --blue-bright:#3b82f6;
+  --blue-soft:#ecfeff; --blue-line:#cdeef5;
+  --blue-grad:linear-gradient(to bottom right,#1d6fd8,#0891b2);
+  --line-grad:linear-gradient(90deg,#0ea5e9,#3b82f6 50%,#22d3ee);
+  --ink:#24343e; --sub:#3b4c57; --mut:#647b88; --line:rgba(160,195,210,.4); --hair:rgba(8,145,178,.16); --soft:rgba(241,247,250,.85);
+  --gray-grad:linear-gradient(135deg,#2f2f37 0%,#474751 55%,#6a6a75 100%);
+  --gold:#f0b21f; --gold-deep:#8a5a00; --gold-soft:#fdf5e0;
+  --accent:#0891b2; --cyan:#3b82f6;
+  --head:"Toppan Bunkyu Midashi Gothic","Hiragino Sans","Noto Sans JP",sans-serif;
+  --page-bg:#f3f6fc;
+  --wash:radial-gradient(52vw 46vw at 96% 100%,rgba(34,211,238,.30),transparent 70%),
+         radial-gradient(40vw 34vw at 0% 0%,rgba(14,165,233,.08),transparent 70%),
+         #f3f6fc;
+  --surface:rgba(255,255,255,.62);
+  --surface-shadow:0 14px 36px rgba(8,100,130,.08),inset 0 1.5px 0 #fff,inset 0 0 0 1px rgba(214,230,237,.95);
+  --thead-bg:rgba(236,254,255,.75); --r:22px; --blur:blur(22px) saturate(1.5);
+}
+:root[data-brief="navy"]{--band:linear-gradient(to bottom right,rgba(2,132,199,.9) 0%,rgba(8,145,178,.86) 50%,rgba(6,160,200,.8) 100%);
+  --band-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 6px 14px -6px rgba(8,100,130,.3)}
+:root[data-brief="navy"]{--fig-deep-a:#1d6fd8;--fig-deep-b:#0b8fc4;--fig-deep-c:#0891b2;--fig-deep:#0b84c0;--fig-ink:#0c3a52;
+  --fig-1:#effbfd;--fig-2:#d3f2f8;--fig-3:#a9e3ef;--fig-4:#6ccbe0;--fig-on:#101c3a;--fig-line:#93b8c6;--fig-shadow:#08647f}
