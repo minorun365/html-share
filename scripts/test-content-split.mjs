@@ -151,7 +151,9 @@ result = await content(event('/demo/', { owner: true, me: true }));
 assert(result.statusCode === 302, '管理面のログイン Cookie で閲覧面のページが開いてしまう');
 const contentSource = readFileSync(path.join(ROOT, 'functions', 'content.js'), 'utf8').replace(/^\s*\/\/.*$/gm, '');
 assert(!/mb_auth|mb_me|mb_g_|mb_view/.test(contentSource), '閲覧面の関所が管理面の Cookie を読んでいる');
-assert((contentSource.match(/request\.cookies/g) ?? []).length === 2, '閲覧面の関所が Cookie を読む箇所が、閲覧用 Cookie の1か所から増えている');
+// 閲覧用 Cookie の1か所（2回）と、signedViews のときに CloudFront の署名付き Cookie の有無を見る1か所（2回）だけ
+assert((contentSource.match(/request\.cookies/g) ?? []).length === 4, '閲覧面の関所が Cookie を読む箇所が、閲覧用 Cookie と署名付き Cookie の2か所から増えている');
+assert(/request\.cookies && request\.cookies\['CloudFront-Key-Pair-Id'\]/.test(contentSource), '署名付き Cookie の有無の判定が見つからない');
 console.log('✅ 閲覧面：インボックス・API・署名鍵・相乗りの置き場は開かない');
 
 // ── 閲覧面：ページの上のバーが読む一覧と部品 ──

@@ -65,6 +65,10 @@ var OPEN_INTERNAL_SHARES = __OPEN_INTERNAL_SHARES__;
 var VIEW_COOKIE = '__Host-kv';
 // 閲覧用 Cookie の期限（秒）。切れたら管理面へ送り、ログインが生きていれば見えない往復で作り直す
 var VIEW_SECONDS = 28800;
+// 本人の閲覧を CloudFront の署名付き Cookie で守るインスタンス（cdk.json の context.signedViews）。
+// ページを配る振る舞いには trustedKeyGroups が付いていて、Cookie の検証は CloudFront が行う。
+// ここでは Cookie があるかだけを見て、無ければ管理面へ送る（受け渡しは functions/view-handoff.mjs）
+var SIGNED_VIEW = __SIGNED_VIEW__;
 // 受け渡しのURLの期限の上限（秒）。発行側（functions/view-bridge.js）は 60 秒で出す
 var HANDOFF_MAX_SECONDS = 120;
 // ページの名前として使えないパス（この関数や管理面が別の意味で使う）
@@ -219,6 +223,7 @@ function validShareSignature(signature, payload, expiresAt) {
  * 互いに流用できない。
  */
 function viewAccounts(request) {
+  if (SIGNED_VIEW) return request.cookies && request.cookies['CloudFront-Key-Pair-Id'] ? 'w' : '';
   var cookie = request.cookies && request.cookies[VIEW_COOKIE];
   if (!cookie) return '';
   var match = cookie.value.match(/^(w|m|wm)\.([0-9]{10})\.([a-f0-9]{64})$/);

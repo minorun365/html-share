@@ -81,9 +81,10 @@ export function loadAuthFunction({
 export function loadContentFunction({
   shareKey, ranges, owners = {}, ogVersion = 'test1234', adminOrigin = 'https://admin.example.com',
   shareOrigin = 'https://share.example.com', networkLabel = '', openInternalShares = [],
-  oldShareKey = '', oldShareUntil = 0,
+  oldShareKey = '', oldShareUntil = 0, signedView = false,
 }) {
   const source = readFileSync(path.join(ROOT, 'functions', 'content.js'), 'utf8')
+    .replaceAll('__SIGNED_VIEW__', signedView ? 'true' : 'false')
     .replaceAll('__SHARE_KEY__', shareKey)
     .replaceAll('__OLD_SHARE_KEY__', oldShareKey)
     .replaceAll('__OLD_SHARE_UNTIL__', String(oldShareUntil))

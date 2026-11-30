@@ -156,6 +156,20 @@ CDKで1つのスタックを作ります。ページはS3に置き、CloudFront�
 
 `cdk.json` の context に `contentDomainName` を書くと、ページだけを配る配信をもう1つ作ります。本人のページは `https://<閲覧面>/<ページ>/` で開き、一覧・API・ログインは管理面に残ります。証明書は両方のドメインを含むものを `certificateArn` に指定し、閲覧面のDNSも deploy の出力へ向けます。
 
+### 本人の閲覧を CloudFront の署名付き Cookie にする
+
+閲覧面を分けたインスタンスでは、`cdk.json` の context に `signedViews` を書くと、本人のページの Cookie を CloudFront が検証するようになります。CloudFront Functions は署名付き Cookie があるかだけを見るので、関数の中で署名を確かめる処理が要らなくなります。1つの Cookie で閲覧面のすべてのページが開くため、ログインできるアカウントが1つのインスタンスだけで使えます。
+
+1. 鍵の組を作ります。秘密鍵は SSM Parameter Store の SecureString にだけ入り、ファイルには書かれません。公開鍵と SSM の名前は `cdk.json` の `signedViews` に書き込まれます
+
+   ```bash
+   MY_BRIEFS_HOME=<インスタンス> node scripts/view-key.mjs
+   ```
+
+2. deploy します。本人は一度ログインし直します
+
+Cookie が切れたときは、管理面のログインを通ってページへ戻ります。共有URL・公開ページ・プレビュー画像は今までどおり関数で判定するので、配ったURLの形は変わりません。戻すときは `cdk.json` から `signedViews` を消して deploy します。
+
 ## テーマを足す
 
 画面のテーマは `shell/themes/<名前>.css`、ページのテーマは既定スタイルシート `page-style/brief.css` の後ろへ足す節です。エンジンには `glass` が入っています。自分のテーマを使うときは、インスタンスの `themesDir` に `shell/<名前>.css` と `page/<名前>.css` を置き、`siteTheme` にその名前を書きます。ページのテーマの書き方は `examples/themes/page/` に例があります。

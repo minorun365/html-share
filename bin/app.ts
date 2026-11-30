@@ -112,6 +112,8 @@ new MyBriefsStack(app, instance.stackName ?? 'MyBriefsStack', {
   shareOrigin: instance.shareOrigin,
   // 閲覧面のドメイン（書いたインスタンスだけ、ページを別ホストの配信へ分ける）
   contentDomainName: app.node.tryGetContext('contentDomainName') as string | undefined,
+  // 閲覧面の本人の閲覧を CloudFront の署名付き Cookie で守る（{ publicKeyPem, privateKeyParameterName }）
+  signedViews: app.node.tryGetContext('signedViews') as { publicKeyPem: string; privateKeyParameterName: string } | undefined,
   contentExtraCidrs,
   networkLabel: instance.networkLabel,
   openInternalShares: (instance.openInternalShares ?? []).map((s) => {

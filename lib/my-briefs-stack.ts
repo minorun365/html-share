@@ -83,6 +83,14 @@ export interface MyBriefsStackProps extends StackProps {
    * 管理面の判定（/whoami）には足さない
    */
   readonly contentExtraCidrs?: string[];
+  /**
+   * 閲覧面の本人の閲覧を、CloudFront の署名付き Cookie で守る（contentDomainName と一緒に書く）。
+   * ページを配る振る舞いに trustedKeyGroups を付け、Cookie の検証を CloudFront に任せる。
+   * Cookie は受け渡しの Lambda（functions/view-handoff.mjs）が渡す。共有URL・公開ページ・社内限定は今までどおり関数で判定する。
+   * 1つの Cookie で閲覧面のすべてのページが開くので、アカウントが1つのインスタンス（personalEmail なし）だけで使える。
+   * publicKeyPem は公開鍵（PEM）、privateKeyParameterName は秘密鍵を入れた SSM の SecureString の名前
+   */
+  readonly signedViews?: { publicKeyPem: string; privateKeyParameterName: string };
   /** 社内限定リンクを開くネットワークの説明（例: 「VPN / 社内LAN」）。拒否画面とリンクプレビューに出す */
   readonly networkLabel?: string;
   /** IPを見ずに通す社内限定リンク（"期限:slug"）。社内IPの無いインスタンスで出した /s/i/ を配ったURLのまま開く例外 */
@@ -846,6 +854,7 @@ export class MyBriefsStack extends Stack {
       }
       const contentTemplate = readFileSync(path.join(__dirname, '..', 'functions', 'content.js'), 'utf8')
         .replaceAll('__SHARE_KEY__', props.shareSigningKey)
+        .replaceAll('__SIGNED_VIEW__', props.signedViews ? 'true' : 'false')
       .replaceAll('__OLD_SHARE_KEY__', props.legacyShareKey ?? '')
       .replaceAll('__OLD_SHARE_UNTIL__', String(props.legacyShareKeyUntil ?? 0))
         .replaceAll('__RANGES__', JSON.stringify([...ranges, ...(props.contentExtraCidrs ?? []).map(cidrToRange)]))
@@ -921,6 +930,99 @@ export class MyBriefsStack extends Stack {
       const contentFunctionAssociations = [
         { function: contentFunction, eventType: cloudfront.FunctionEventType.VIEWER_REQUEST },
       ];
+      // ── 署名付き Cookie（signedViews を書いたインスタンスだけ） ──
+      // 本人のページを配る既定の振る舞いに trustedKeyGroups を付け、Cookie の検証を CloudFront に任せる。
+      // Cookie を持たない人が開くもの（共有URL・公開ページ・社内限定・プレビュー画像・アイコン・共通スクリプト）は、
+      // 鍵の要らない振る舞いへ分けて、今までどおり関数で判定する。配ったURLの形は変わらない
+      const signedViewBehaviors: Record<string, cloudfront.BehaviorOptions> = {};
+      let signedViewKeyGroups: cloudfront.IKeyGroup[] | undefined;
+      let signedViewErrorResponses: cloudfront.ErrorResponse[] | undefined;
+      let viewHandoff: lambda.IFunction | undefined;
+      if (props.signedViews) {
+        if (props.personalEmail) {
+          throw new Error('signedViews はアカウントが1つのインスタンス（personalEmail なし）だけで使えます（1つの Cookie で閲覧面のすべてのページが開くため）');
+        }
+        const viewKey = new cloudfront.PublicKey(this, 'ViewSigningPublicKey', {
+          encodedKey: props.signedViews.publicKeyPem,
+          comment: 'my-briefs content: signed cookie for owner view',
+        });
+        const viewKeyGroup = new cloudfront.KeyGroup(this, 'ViewSigningKeyGroup', {
+          items: [viewKey],
+          comment: 'my-briefs content: owner view',
+        });
+        signedViewKeyGroups = [viewKeyGroup];
+        const viewPrivateKeyParameter = ssm.StringParameter.fromSecureStringParameterAttributes(
+          this,
+          'ViewSigningPrivateKeyParameter',
+          { parameterName: props.signedViews.privateKeyParameterName },
+        );
+        const handoffLogGroup = new logs.LogGroup(this, 'ViewHandoffLogGroup', {
+          logGroupName: `/aws/lambda/${prefix}-view-handoff`,
+          retention: logs.RetentionDays.ONE_MONTH,
+          removalPolicy: RemovalPolicy.DESTROY,
+        });
+        const handoffFn = new lambdaNodejs.NodejsFunction(this, 'ViewHandoff', {
+          functionName: `${prefix}-view-handoff`,
+          entry: path.join(__dirname, '..', 'functions', 'view-handoff.mjs'),
+          projectRoot: ENGINE_ROOT,
+          depsLockFilePath: path.join(ENGINE_ROOT, 'package-lock.json'),
+          handler: 'handler',
+          runtime: lambda.Runtime.NODEJS_22_X,
+          architecture: lambda.Architecture.ARM_64,
+          memorySize: 256,
+          timeout: Duration.seconds(10),
+          loggingFormat: lambda.LoggingFormat.JSON,
+          logGroup: handoffLogGroup,
+          environment: {
+            ADMIN_ORIGIN: appOrigin,
+            CONTENT_ORIGIN: contentOrigin,
+            SESSION_SIGNING_PARAMETER_NAME: props.sessionSigningParameterName,
+            VIEW_SIGNING_PARAMETER_NAME: props.signedViews.privateKeyParameterName,
+            VIEW_KEY_PAIR_ID: viewKey.publicKeyId,
+            // 署名鍵を替えたら Lambda を入れ替える（読んだ鍵を覚えているため。入れるのはハッシュの先頭8桁）
+            SIGNING_KEY_VERSION: createHash('sha256').update(props.shareSigningKey).digest('hex').slice(0, 8),
+          },
+          bundling: { bundleAwsSDK: true, minify: true, sourceMap: false, target: 'node22' },
+        });
+        handoffFn.addToRolePolicy(new iam.PolicyStatement({
+          actions: ['ssm:GetParameter'],
+          resources: [sessionSigningParameter.parameterArn, viewPrivateKeyParameter.parameterArn],
+        }));
+        viewHandoff = handoffFn;
+        const handoffOrigin = origins.FunctionUrlOrigin.withOriginAccessControl(
+          handoffFn.addFunctionUrl({ authType: lambda.FunctionUrlAuthType.AWS_IAM }),
+        );
+        signedViewBehaviors['_in/*'] = {
+          origin: handoffOrigin,
+          viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+          allowedMethods: cloudfront.AllowedMethods.ALLOW_GET_HEAD,
+          cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
+          originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+          responseHeadersPolicy: contentResponseHeadersPolicy,
+        };
+        const open: cloudfront.BehaviorOptions = {
+          origin: contentSiteOrigin,
+          viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+          allowedMethods: cloudfront.AllowedMethods.ALLOW_GET_HEAD,
+          cachePolicy: siteCachePolicy,
+          compress: true,
+          responseHeadersPolicy: contentResponseHeadersPolicy,
+          functionAssociations: contentFunctionAssociations,
+        };
+        for (const pattern of [
+          's/*', 'public/*', 'shared/*', 'icons/*', 'favicon.ico', 'apple-touch-icon*', 'robots.txt',
+          'mobile-status.js', 'mobile-tables.js', 'mobile-calendar.js', 'pull-to-refresh.js',
+          'page-list.js', 'mobile-page-shell.js', 'sw.js', 'offline.html', 'brief.css',
+        ]) signedViewBehaviors[pattern] = open;
+        // Cookie が無い・切れたときの 403 を、管理面へ送り直す画面にする（ログインが生きていれば見えない往復で戻る）
+        signedViewErrorResponses = [{
+          httpStatus: 403,
+          responseHttpStatus: 403,
+          responsePagePath: '/_in/relogin',
+          ttl: Duration.seconds(0),
+        }];
+      }
+
       const contentDistribution = new cloudfront.Distribution(this, 'ContentDistribution', {
         comment: 'my-briefs content: pages on a separate host',
         ...(props.webAclArn ? { webAclId: props.webAclArn } : {}),
@@ -934,8 +1036,11 @@ export class MyBriefsStack extends Stack {
           compress: true,
           responseHeadersPolicy: contentResponseHeadersPolicy,
           functionAssociations: contentFunctionAssociations,
+          ...(signedViewKeyGroups ? { trustedKeyGroups: signedViewKeyGroups } : {}),
         },
+        ...(signedViewErrorResponses ? { errorResponses: signedViewErrorResponses } : {}),
         additionalBehaviors: {
+          ...signedViewBehaviors,
           'og/*': {
             origin: contentSiteOrigin,
             viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
@@ -953,6 +1058,20 @@ export class MyBriefsStack extends Stack {
         logBucket,
         logFilePrefix: 'cf-content/',
       });
+
+      if (viewHandoff) {
+        viewHandoff.addPermission('CloudFrontInvokeViewHandoffViaUrl', {
+          principal: new iam.ServicePrincipal('cloudfront.amazonaws.com'),
+          action: 'lambda:InvokeFunction',
+          sourceArn: Stack.of(this).formatArn({
+            service: 'cloudfront',
+            region: '',
+            resource: 'distribution',
+            resourceName: contentDistribution.distributionId,
+          }),
+          invokedViaFunctionUrl: true,
+        });
+      }
 
       new CfnOutput(this, 'ContentUrl', { value: contentOrigin });
       new CfnOutput(this, 'ContentDistributionId', { value: contentDistribution.distributionId });
