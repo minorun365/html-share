@@ -54,7 +54,7 @@
     "@aws-sdk/lib-dynamodb": "3.1112.0",
     "@aws-sdk/s3-presigned-post": "3.1112.0",
     "@aws-sdk/s3-request-presigner": "3.1112.0",
-    "aws-cdk-lib": "2.265.0",
+    "aws-cdk-lib": "2.278.0",
     "constructs": "^10.4.2",
     "yaml": "^2.6.1"
   }
