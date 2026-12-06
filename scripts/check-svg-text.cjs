@@ -1,7 +1,9 @@
 // 使い方: npm run check:svg-text -- <HTMLの絶対パス>（Chrome をヘッドレスで開いて実測する。check:brief-style では見えない図の中の読みづらさを拾う）
 // SVG内の文字について ①文字どうしの重なり ②線・点・図形が文字に食い込む ③図形からのはみ出しと、四角の端までの余白 ④文字色と下地の明度差 を測る
 const p=require('puppeteer-core');
-(async()=>{const b=await p.launch({executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:'new'});
+// Mac は Google Chrome、クラウド（Linux）は Playwright 同梱の Chromium で開く
+function chromeLaunch(){const fs=require('fs');const mac='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';if(fs.existsSync(mac))return{executablePath:mac,headless:'new'};let exe=process.env.CHROME_PATH;if(!exe){try{exe=require('playwright').chromium.executablePath()}catch{}}return{executablePath:exe,headless:'new',args:['--no-sandbox']}}
+(async()=>{const b=await p.launch(chromeLaunch());
 // PC幅とスマホ幅の両方で測る。PC用とスマホ用の図を CSS で出し分けるページは、隠れている側の図の寸法が取れないため
 const r=[],small=[];
 for(const W of [1100,390]){

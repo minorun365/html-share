@@ -1005,6 +1005,8 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
   const shortTime = L.shortTime;
 
   const isNarrow = () => matchMedia('(max-width: 46rem)').matches;
+  // ホーム画面に追加したアプリ（PWA）として開いているか。iOS は display-mode に加えて navigator.standalone でも返す
+  const isHomeScreenApp = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
   // ページ単体のスター。テーマ（カード）のスターは isStreamStarred で別に見る
   const isStarred = (page) => starred.has(page.source);
   // 一度も開いていない、または開いたあとに元HTMLが更新されたページ
@@ -1079,15 +1081,20 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
   // スマホで答え終えて Mac の取り込みを待つだけの件（answered）は数えない。
   // Mac待ちの件数はインボックスの画面の上バーとカードの表示に任せる。
   // 失敗しても黙って見送る。印が出ないだけで、一覧の表示は妨げない。
+  // Mac どうしの受け渡しにだけ使うカード（review.html と同じ一覧）。本人が押すことは無い
+  const MACHINE_SESSIONS = new Set(['handoff-recipe', 'routine-handoff-auto']);
   async function refreshInboxDot() {
     if (!CAN_SYNC) return;
     try {
       const response = await fetch('/api/reviews', { cache: 'no-store' });
       if (!response.ok) return;
       const payload = await response.json();
-      // 「迷った件」は急がない問い合わせなので、印は点けない（印は本人の作業が残っている合図に保つ）
+      // 「迷った件」は急がない問い合わせなので、印は点けない（印は本人の作業が残っている合図に保つ）。
+      // Mac どうしの受け渡しカードも数えない。インボックスの画面（review.html の MACHINE_SESSIONS）が出さないので、
+      // 数えると帯に出た件が開くと消えて見える
       const myTurn = (payload.items ?? []).filter((item) => item.status === 'waiting'
         && item.source !== 'owner'
+        && !MACHINE_SESSIONS.has(item.sessionId)
         && !/^\[[^\]]+\]\s*【迷った件】/.test(String(item.title ?? '')));
       $('review-dot').hidden = myTurn.length === 0;
       renderInboxRail(myTurn);
@@ -1368,7 +1375,10 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
     // ステータスバーの「画面上端タップで先頭へ」も効かない。
     // スマホでは全ページをトップレベルで開き、各ページ固有の背景と
     // Safari 本来の単一スクロール領域をそのまま使う。
-    if (isNarrow()) {
+    // ただし閲覧面を別ホストに分けたインスタンスをホーム画面のアプリ（PWA）で開いているときは枠で開く。
+    // 画面ごと閲覧面へ移ると、iPhone がアプリの範囲の外へ出たとみなし、上に「完了」とドメインの帯、
+    // 下に Safari の操作の帯を足して、ページ自身のボタンと二重三重に重なるため
+    if (isNarrow() && !(CONTENT_ORIGIN && isHomeScreenApp())) {
       // 遷移してしまうので、サーバーへの保存を待たずに手元へ書く。
       // 取りこぼしても次回の読み込み時にマージして書き戻される
       markRead(page);

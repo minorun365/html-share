@@ -15,7 +15,7 @@ import { fileStore, indexFromItems, itemsFromIndex, pageKey, resolveSlug, SlugTa
 import { readPageMeta } from './page-meta.mjs';
 import { applyState, entryFor, syncCommands } from './page-put.mjs';
 import { plan } from './index-retention.mjs';
-import { groupFiles } from './shell-put.mjs';
+import { groupFiles, shellStamp } from './shell-put.mjs';
 import { streamPatch } from './stream-set.mjs';
 import { EXCLUDE, findLeaks } from './export-public.mjs';
 import { liveExtensionEntries } from './share-extension.mjs';
@@ -110,6 +110,15 @@ try {
   // 画面の部品：ヘッダーごとの組に分ける
   assert.deepEqual(groupFiles(['index.html', 'me/index.html', 'sw.js', 'icons/icon-192.png', 'share-config.json']).map((g) => g.files),
     [['index.html', 'me/index.html'], ['sw.js'], ['icons/icon-192.png', 'share-config.json']]);
+  // 画面の部品の印：中身・ヘッダー・送り先のどれかが変われば違う値になり、変わらなければ同じ値になる（publish ごとに送り直さない）
+  {
+    const groups = groupFiles(['index.html', 'sw.js']);
+    const files = { 'index.html': 'a', 'sw.js': 'b' };
+    const stamp = shellStamp(groups, (f) => files[f], 'bucket-1');
+    assert.equal(shellStamp(groupFiles(['sw.js', 'index.html']), (f) => files[f], 'bucket-1'), stamp, '並び順では変わらない');
+    assert.notEqual(shellStamp(groups, (f) => ({ ...files, 'sw.js': 'c' })[f], 'bucket-1'), stamp, '中身が変われば送る');
+    assert.notEqual(shellStamp(groups, (f) => files[f], 'bucket-2'), stamp, '送り先が変われば送る');
+  }
 
   // 公開リポジトリへの書き出し：外へ出せない語を止める
   {

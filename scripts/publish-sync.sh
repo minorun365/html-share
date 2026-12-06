@@ -23,7 +23,8 @@ export MY_BRIEFS_HOME="$PWD" MY_BRIEFS_ENGINE="$ENGINE_DIR"
 # よくある置き場を足しておく。
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
-LOCK_DIR="${MY_BRIEFS_LOCK_DIR:-/tmp/my-briefs-publish.lock}"
+# ロックはインスタンスごと（publish.sh の live の枝と同じ名前。個人用と仕事用が互いを待たない）
+LOCK_DIR="${MY_BRIEFS_LOCK_DIR:-/tmp/my-briefs-publish-$(printf '%s' "$PWD" | shasum | cut -c1-8).lock}"
 PENDING_FILE="$PWD/.publish-pending"
 STATE_FILE="$PWD/.publish-state.json"
 

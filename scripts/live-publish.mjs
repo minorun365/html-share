@@ -6,13 +6,21 @@
 //   2. 台帳 pages.yaml に行があって索引に無いページ … その行の値（テーマ・題・slug・共有）で page-put.mjs に載せる
 // 消したページ（removed）は載せ直さない。台帳の行を消してもページは消えない（消すのは page:remove だけ）。
 //
-//   node scripts/live-publish.mjs [--dry-run]
+// 索引は最初に1回だけ読み、各ページの page-put.mjs へはその項目を渡し、書いた項目を受け取って次へ回す。
+// 載せ直すページが無いときも、読んだ項目で手元の一覧（site/ の manifest など）を作り直す（index-sync --pull の代わり）。
+//
+//   node scripts/live-publish.mjs [--dry-run] [--only <HTMLのパス>]
+//
+// --only … そのページだけを載せる（deck.py preview がパワポ映すマン1枚を載せるときに使う）。直していなくても載せ、
+//          索引に無ければ台帳の行の値で載せる。台帳にも索引にも無ければ止める。
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { ENGINE_DIR, INSTANCE_DIR, contentRoots, instancePath, otherSiteRepo, repoBase } from './instance.mjs';
-import { openStore } from './page-put.mjs';
+import { openStore, writeLocalViews } from './page-put.mjs';
+import { staleGeneratedReason } from './stale-generated.mjs';
 import { themeOf } from './stream-theme.mjs';
 
 /** 台帳の1行を page-put.mjs の引数へ直す */
@@ -55,6 +63,17 @@ export function buildSkips(ledger, base) {
 }
 
 /**
+ * --only のページ1件の載せ方を決める。索引にあれば今の設定のまま、無ければ台帳の行の値で載せる
+ * @returns {{ rel: string, args: string[], why: 'changed'|'new' } | null}
+ */
+export function planOnly({ rel, items, ledgerEntries }) {
+  if (items.some((item) => item.kind === 'page' && item.source === rel && !item.removed)) return { rel, args: [], why: 'changed' };
+  const entry = ledgerEntries.find((e) => (typeof e === 'string' ? e : e?.path) === rel);
+  if (!entry) return null;
+  return { rel, args: typeof entry === 'object' ? argsForEntry(entry) : [], why: 'new' };
+}
+
+/**
  * 載せ直すページを決める（ファイルを読む部分は引数で渡す。テストのため）
  * @returns {{ rel: string, args: string[], why: 'changed'|'new' }[]}
  */
@@ -92,18 +111,56 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(im
   const base = repoBase();
   const skipEntry = buildSkips(ledger, base);
   const mtimeOf = (rel) => { try { return statSync(path.join(base, rel)).mtimeMs; } catch { return null; } };
-  const plan = planLivePublish({ items, ledgerEntries, mtimeOf, skipEntry });
-  if (plan.length === 0) { console.log('📄 載せ直すページはありません'); process.exit(0); }
+  const onlyAt = process.argv.indexOf('--only');
+  let plan;
+  if (onlyAt !== -1) {
+    const target = process.argv[onlyAt + 1];
+    if (!target) { console.error('使い方: live-publish.mjs --only <HTMLのパス>'); process.exit(2); }
+    const rel = path.relative(base, realpathSync(path.resolve(process.env.INIT_CWD ?? process.cwd(), target)));
+    const one = planOnly({ rel, items, ledgerEntries });
+    if (!one) { console.error(`❌ ${rel} は台帳にも索引にもありません（初回は台帳へ行を足してください）`); process.exit(2); }
+    plan = [one];
+  } else {
+    plan = planLivePublish({ items, ledgerEntries, mtimeOf, skipEntry });
+  }
+  if (plan.length === 0) {
+    console.log('📄 載せ直すページはありません');
+    if (!dryRun) await writeLocalViews(store, items);
+    process.exit(0);
+  }
   console.log(`📄 載せ直すページ ${plan.length} 件（直した ${plan.filter((p) => p.why === 'changed').length}・台帳に足された ${plan.filter((p) => p.why === 'new').length}）`);
   let failed = 0;
-  for (const { rel, args, why } of plan) {
-    if (dryRun) { console.log(`   ${why === 'new' ? '＋' : '↻'} ${rel} ${args.join(' ')}`); continue; }
-    const done = spawnSync(process.execPath, [path.join(ENGINE_DIR, 'scripts', 'page-put.mjs'), path.join(base, rel), ...args], {
-      cwd: INSTANCE_DIR, encoding: 'utf8', env: { ...process.env, MY_BRIEFS_HOME: INSTANCE_DIR, MY_BRIEFS_ENGINE: ENGINE_DIR },
-    });
-    const out = `${done.stdout}${done.stderr}`.trim().split('\n');
-    if (done.status === 0) console.log(out.filter((l) => /✅|https:\/\/|⚠️/.test(l)).map((l) => `   ${l.trim()}`).join('\n'));
-    else { failed += 1; console.error(`❌ ${rel}\n${out.slice(-6).join('\n')}`); }
+  const work = mkdtempSync(path.join(tmpdir(), 'kyoyukun-live-'));
+  const itemsFile = path.join(work, 'items.json');
+  const writtenFile = path.join(work, 'written.json');
+  let current = items;
+  try {
+    for (const { rel, args, why } of plan) {
+      // 原稿より古い生成物は、失敗として数えず飛ばす（前に載せた版がそのまま残る）
+      const stale = staleGeneratedReason(path.join(base, rel));
+      if (stale) { console.log(`   ⚠️ ${rel}\n      ${stale}`); continue; }
+      if (dryRun) { console.log(`   ${why === 'new' ? '＋' : '↻'} ${rel} ${args.join(' ')}`); continue; }
+      writeFileSync(itemsFile, JSON.stringify(current));
+      rmSync(writtenFile, { force: true });
+      const done = spawnSync(process.execPath, [path.join(ENGINE_DIR, 'scripts', 'page-put.mjs'), path.join(base, rel), ...args], {
+        cwd: INSTANCE_DIR, encoding: 'utf8',
+        env: { ...process.env, MY_BRIEFS_HOME: INSTANCE_DIR, MY_BRIEFS_ENGINE: ENGINE_DIR, MY_BRIEFS_INDEX_ITEMS: itemsFile, MY_BRIEFS_WRITTEN_ITEMS: writtenFile },
+      });
+      const out = `${done.stdout}${done.stderr}`.trim().split('\n');
+      if (done.status === 0) {
+        console.log(out.filter((l) => /✅|https:\/\/|⚠️/.test(l)).map((l) => `   ${l.trim()}`).join('\n'));
+        // 書いた項目で差し替えて次のページへ渡す（同じ slug を2つ作らない・一覧に前のページを残す）
+        if (existsSync(writtenFile)) {
+          const written = JSON.parse(readFileSync(writtenFile, 'utf8'));
+          const keys = new Set(written.map((item) => item.pk));
+          current = [...current.filter((item) => !keys.has(item.pk)), ...written];
+        }
+      } else { failed += 1; console.error(`❌ ${rel}\n${out.slice(-6).join('\n')}`); }
+    }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
   }
+  // 失敗したページがあっても、載せられた分で手元の一覧を最新にする
+  if (!dryRun && failed) await writeLocalViews(store, current);
   if (failed) { console.error(`❌ ${failed} 件を載せられませんでした`); process.exit(1); }
 }

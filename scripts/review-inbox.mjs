@@ -214,6 +214,14 @@ async function inbox() {
     .map(({ id, sessionId, kind, title, question, context, recommendation, responseKind, responseText, respondedAt }) => ({
       id, sessionId, kind: kind || '', title, question, context, recommendation, responseKind, responseText, respondedAt,
     }));
+  // 承認を待たずに進めてよい引き継ぎ（handoff の既定。sessionId routine-handoff-auto）。
+  // 立った時点で実行の許可が出ているので、回答を待たずに受付が配る。止めたいときは本人がコメントか「スルー」で返す
+  const routineAutoRuns = (result.items ?? [])
+    .filter((item) => item.sessionId === 'routine-handoff-auto' && item.status === 'waiting')
+    .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))
+    .map(({ id, sessionId, kind, title, context, recommendation, createdAt }) => ({
+      id, sessionId, kind: kind || 'run', title, context, recommendation, createdAt,
+    }));
   // 名簿への閲覧リクエストで本人が承認したもの。名簿へ足す作業は member:approve が行い、カードもそこで「済み」になる
   const memberRequests = (result.items ?? [])
     .filter((item) => item.source === 'member-request' && item.status === 'answered' && item.responseKind === 'approve')
@@ -247,6 +255,10 @@ async function inbox() {
     ...(imageError ? { imageError } : {}),
     routineAnswers,
     routineDone,
+    routineAutoRuns,
+    ...(routineAutoRuns.length > 0
+      ? { routineAutoNext: 'routineAutoRuns は別の端末・セッションが承認なしで回した引き継ぎ。本人の承認を待たず、recommendation に書かれた作業を routineAnswers の承認と同じ扱いで対象リポジトリへ振り分け、起動先を確認してから complete <id> で閉じる。外部への送信・公開・削除・課金は担当セッションが送る直前で本人に確かめる。' }
+      : {}),
     ...(routineAnswers.length > 0
       ? { routineNext: 'routineAnswers はルーチンが立てたカードへの本人の回答。kind が run の承認は recommendation に書かれた作業そのものを実行してよいという許可。コメントなら responseText を元の文脈とともに扱う。requests と同じ手順で対象リポジトリへ振り分け、起動先を確認してから complete <id> で閉じる。' }
       : {}),
@@ -406,11 +418,14 @@ async function stop() {
 async function list() {
   const sessionId = option('--session');
   if (!sessionId) throw new Error('--session が必要です');
-  const query = new URLSearchParams({ status: 'waiting', sessionId });
+  // --status answered は、本人が答えたまま誰も閉じないカードを片付ける係（handoff-pickup）が使う
+  const wanted = option('--status') ?? 'waiting';
+  const query = new URLSearchParams({ status: wanted, sessionId });
   const items = ((await request(`/reviews?${query}`)).items ?? [])
-    .filter((item) => item.sessionId === sessionId && item.status === 'waiting')
-    .map(({ id, kind, title, question, context, recommendation, createdAt }) => ({
-      id, kind: kind || '', title, question, context, recommendation, createdAt,
+    .filter((item) => item.sessionId === sessionId && item.status === wanted)
+    // target が抜けると、受け取り係が会社宛てのカードを見分けられず仕事用の箱へ移せない
+    .map(({ id, kind, title, question, context, recommendation, target, responseKind, createdAt }) => ({
+      id, kind: kind || '', title, question, context, recommendation, target: target || '', responseKind: responseKind || '', createdAt,
     }));
   process.stdout.write(`${JSON.stringify({ ok: true, items }, null, 2)}\n`);
 }

@@ -301,6 +301,9 @@ export function checkBriefStyle(html, file = null, { themeRoots } = {}) {
     }
     if (v2) {
       if (!cssCompact.includes('thead{background:var(--thead-bg)')) errors.push('v2 の表ヘッダー thead{background:var(--thead-bg)} がない');
+      // v2 の表は白い面と角丸を .table-wrap（かカード）が持つ。裸の table は地の上に四角い見出し帯だけが浮き、角が角張って見える
+      const bare = bareTables(html);
+      if (bare > 0) errors.push(`.table-wrap にもカードにも入っていない表が${bare}個（地の上で角が角張って見える）。<div class="table-wrap"><table>…</table></div> で包む`);
     } else if (!cssCompact.includes('thead{background-image:var(--blue-grad)')
       && !cssCompact.includes('.wrapthead{background-image:var(--blue-grad)')) {
       errors.push('表ヘッダーが --blue-grad の1本帯になっていない');
@@ -386,6 +389,72 @@ export function flatFigureCount(html) {
   const svgs = withoutDefs(html.split('<body')[1] ?? html).match(/<svg\b[\s\S]*?<\/svg>/gi) ?? [];
   return svgs.filter((svg) => (svg.match(/<(rect|path|polygon|circle)\b/gi) ?? []).length >= 3
     && !/class=["'][^"']*\b(s-deep|s-ink|s-4)\b/.test(svg) && !DARK_FILL.test(svg)).length;
+}
+
+// 濃い面（.s-deep・.s-ink、濃い色の rect）の上に、白にならない文字を置くと黒い文字が濃い面に沈む。
+// 文字の座標が濃い rect の内側にあり、.on-deep でも明るい塗りでもなければ数える（.s-4 は淡い色なので対象外）。
+// .on-dark のように brief.css に無いクラスは何も塗られず黒になるので、どこにあっても数える。
+export function darkFaceTextCount(html) {
+  if (!/<html\b[^>]*\bdata-brief\s*=/i.test(html)) return 0;
+  const svgs = withoutDefs(html.split('<body')[1] ?? html).match(/<svg\b[\s\S]*?<\/svg>/gi) ?? [];
+  const num = (attrs, k, d = NaN) => Number((attrs.match(new RegExp(`\\s${k}=["']([-\\d.]+)`)) ?? [, d])[1]);
+  const darkFill = (attrs, cls) =>
+    /\b(s-deep|s-ink)\b/.test(cls) ||
+    (DARK_FILL.test(attrs) && !/fill=["']url\(#(?![^)]*(deep|grad))/i.test(attrs));
+  const lightText = (attrs) => {
+    if (/(fill=["']|fill:\s*)(white|var\(--white)/i.test(attrs) || /paint-order/i.test(attrs)) return true;
+    const hex = (attrs.match(/(?:fill=["']|fill:\s*)#([0-9a-f]{6}|[0-9a-f]{3})\b/i) ?? [])[1];
+    if (!hex) return false;
+    const h = hex.length === 3 ? [...hex].map((c) => c + c).join('') : hex;
+    const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+    return 0.299 * r + 0.587 * g + 0.114 * b > 0.6;
+  };
+  let n = 0;
+  for (const svg of svgs) {
+    const shapes = []; // 描いた順。文字の下で一番上にある図形が濃いかを見る
+    for (const m of svg.slice(4).matchAll(/<(rect|circle|text)\b([^>]*)>/gi)) {
+      const tag = m[1].toLowerCase();
+      const cls = (m[2].match(/class=["']([^"']*)["']/) ?? [, ''])[1];
+      const dark = num(m[2], 'fill-opacity', 1) >= 0.6 && darkFill(m[2], cls);
+      if (tag === 'rect') {
+        const [x, y, w, h] = [num(m[2], 'x', 0), num(m[2], 'y', 0), num(m[2], 'width'), num(m[2], 'height')];
+        shapes.push({ hit: (px, py) => px > x && px < x + w && py > y && py < y + h, dark });
+        continue;
+      }
+      if (tag === 'circle') {
+        const [cx, cy, r] = [num(m[2], 'cx', 0), num(m[2], 'cy', 0), num(m[2], 'r')];
+        shapes.push({ hit: (px, py) => (px - cx) ** 2 + (py - cy) ** 2 < r * r, dark });
+        continue;
+      }
+      // brief.css に無い on-* は塗られず黒になる。ほかの独自クラスは色を決めているかもしれないので数えない
+      if (/\bon-(?!deep\b|light\b)[a-z-]+/.test(cls)) { n++; continue; }
+      if (/\bon-deep\b/.test(cls) || lightText(m[2]) || (cls && !/\bon-light\b/.test(cls))) continue;
+      const x = num(m[2], 'x'), y = num(m[2], 'y');
+      if (shapes.filter((sh) => sh.hit(x, y)).at(-1)?.dark) n++;
+    }
+  }
+  return n;
+}
+
+// 本文で使ったのに、既定スタイルシートにもページの <style> にも定義の無いクラスを返す。
+// 定義の無いクラスは何も塗られず、色を付けたつもりの文字が黒のまま出る（.on-dark・.red など）。
+// 検査やスクリプトが目印に使うだけのクラス（context・sent・コードの language-*）と、ページの <script> が名前を持つクラスは数えない。
+const MARKER_CLASSES = new Set(['context', 'sent']);
+let baseClassCache = null;
+function cssClassNames(css) {
+  return new Set([...css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/url\([^)]*\)/g, '')
+    .matchAll(/\.(-?[a-zA-Z_][\w-]*)/g)].map((m) => m[1]));
+}
+export function undefinedClasses(html, css = null) {
+  if (!/<html\b[^>]*\bdata-brief\s*=/i.test(html)) return [];
+  const base = css ? cssClassNames(css) : (baseClassCache ??= cssClassNames(briefCss()));
+  const local = cssClassNames((html.match(/<style\b[^>]*>[\s\S]*?<\/style>/gi) ?? []).join('\n'));
+  const scripts = (html.match(/<script\b[\s\S]*?<\/script>/gi) ?? []).join('\n');
+  const body = (html.split(/<body\b/i)[1] ?? '').replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, '');
+  const used = new Set();
+  for (const m of body.matchAll(/\bclass=["']([^"']*)["']/gi)) for (const c of m[1].split(/\s+/)) if (c) used.add(c);
+  return [...used].filter((c) => !MARKER_CLASSES.has(c) && !c.startsWith('language-')
+    && !base.has(c) && !local.has(c) && !scripts.includes(c));
 }
 
 // 1ページの図が全部同じ形（箱2つを並べただけ、のように要素の並びが同じ）だと、図の数は足りていても
@@ -505,6 +574,24 @@ export function figureErrors(html) {
   ];
 }
 
+const ORIGINAL_BLOCK = /<(div|blockquote|pre)\b[^>]*class=["'][^"']*\boriginal-message\b[^"']*["'][^>]*>[\s\S]*?<\/\1>/gi;
+
+// メール・Slack など相手から届いた文面へ対応するページは、相手の原文を一字一句そのまま載せる。
+// 本人はページ1枚で元の文面のニュアンスまで読み、Gmail や Slack を開きに行かないため。
+// 返信の下書き・返信案の見出しがあるのに原文の枠（class="original-message"）が無ければ止める。
+export function originalMessageErrors(html) {
+  if (/<meta\s+name=["']brief-original["']\s+content=["']none["']/i.test(html)) return [];
+  const body = html.split('<body')[1] ?? html;
+  const headings = [...body.matchAll(/<h[2-4]\b[^>]*>([\s\S]*?)<\/h[2-4]>/gi)].map((m) => m[1].replace(/<[^>]+>/g, ''));
+  if (!headings.some((t) => /返信|回答案|返答/.test(t) && /下書き|案|文面/.test(t))) return [];
+  if (/class=["'][^"']*\boriginal-message\b/i.test(body)) return [];
+  return [
+    '返信の下書きがあるのに、相手から届いた文面の原文が無い。メール・Slack の本文（宛名から結びの挨拶まで。署名・免責文は省く）を一字一句変えずに ' +
+      '<div class="original-message"> へ載せ、添付は中身の要約を同じページに置く（kb-html-briefing「届いた文面へ対応するページ」。' +
+      '原文が存在しない返信だけ <meta name="brief-original" content="none">）',
+  ];
+}
+
 // 本人向けのページは、最初の節より前に「このページの経緯」を置く。
 // 本人は多数の案件を並行させていて、ページを開いた時点で「何の依頼から始まり、なぜこの作業になり、
 // 自分にとって何が変わるか」を覚えていない（2026-11-14「経緯も含めて理由とともに見せてくれないと分からない」）。
@@ -582,8 +669,10 @@ function styleWarnings(html) {
   const warnings = [];
   const body = html.split('<body')[1] ?? html;
   // writing-guide「最頻出パターン」の禁止語。本文テキストだけを見る（CSS・SVGの属性は除く）
+  // 相手から届いた文面の原文（class="original-message"）は相手の言葉なので、文体の検査から外す
   const text = body
     .replace(/<(style|script)[\s\S]*?<\/\1>/gi, '')
+    .replace(ORIGINAL_BLOCK, '')
     .replace(/<[^>]+>/g, ' ');
   // 「今お使いの形のまま」「Excelのまま」のように、変えずに済むことを「〜のまま」で請け合う文（writing-guide）
   // 「届いたままの」「入れたまま」の「〜たまま」も同じ型
@@ -593,6 +682,9 @@ function styleWarnings(html) {
   if (hou) warnings.push(`「〜のほうです」が${hou.length}件（例:「${hou[0]}」）。指し示して言い切る文はAIの文に見えるので、何がどうなるかを主語から普通の文で書く（writing-guide）`);
   // IT で定着した用語を和訳・比喩にした呼び名（writing-guide）
   if (mama) warnings.push(`「〜のまま」が${mama.length}件（例:「${mama[0]}」）。変えずに済むことを請け合う文はAIの文に見えるので、相手がする行為を書く（writing-guide）`);
+  // 抽象的な物の置き場や移動で考え方を名付けた見立て（「手元に残す」「会話の外へ出す」「止める場所」。writing-guide 禁止表現「こなれ比喩動詞」）
+  const mitate = text.match(/手元に(?:残|置)|手元には|会話の外|止める場所|止め所|読める所|確かめられる形|[一-龠ぁ-んァ-ヶ]{1,6}を握る|背骨|[^\s。、]{0,6}の芯/g);
+  if (mitate) warnings.push(`見立ての言い回しが${mitate.length}件（例:「${mitate[0]}」）。抽象的なことを物の置き場や移動にたとえず、実際にする操作を書く（例:「送信の前に画面を見せてもらう」）（writing-guide）`);
   // 定着したIT用語を和語・擬人化へ直した呼び名（「デプロイ」を「配置」、Lambda を「取り込みの係」。writing-guide）
   const coined = text.match(/[一-龠ぁ-んァ-ヶ]{1,6}の係|本番への?配置|未配置|配置(後|直後|待ち|しました|します|する)/g);
   if (coined) warnings.push(`IT用語を言い換えた呼び名が${coined.length}件（例:「${coined[0]}」）。「デプロイ」「取り込みの Lambda」のように、定着したカタカナ語・部品名で書く（writing-guide）`);
@@ -847,6 +939,20 @@ function styleWarnings(html) {
         'それ以上は h3 の小見出しに格上げして、表・マーカー・図で分ける（kb-html-briefing「本文の決まり」）',
     );
   }
+  const darkText = darkFaceTextCount(html);
+  if (darkText) {
+    warnings.push(
+      `濃い面の上に白くない文字が ${darkText} 件。.s-deep・.s-ink の上の文字は class="on-deep" にする` +
+        '（.on-dark のような brief.css に無いクラスは黒になる）',
+    );
+  }
+  const unknown = undefinedClasses(html);
+  if (unknown.length) {
+    warnings.push(
+      `定義の無いクラスが ${unknown.length} 個（${unknown.slice(0, 5).join('・')}）。何も塗られないので、` +
+        'brief.css にある名前へ直すか、ページの <style> に文字色と背景色を同じ1ブロックで足す（kb-html-briefing「CSSを足すときの5原則」）',
+    );
+  }
   const flat = flatFigureCount(html);
   if (flat) {
     warnings.push(
@@ -866,6 +972,20 @@ function missingImages(html, file) {
     .filter((src) => !/^(https?:|data:|\/)/i.test(src))
     .filter((src) => !existsSync(path.join(dir, decodeURI(src))))
     .map((src) => `画像が見つからない: ${src}`);
+}
+
+// 外のサーバーの画像は、共有くんの配信の CSP（img-src は自分のドメインだけ）で必ず割れる。
+// 手元の撮影には CSP が掛からないので、描画の確認では気づけない。画像はページの隣へ保存して相対パスで参照する。
+// <meta property="og:image"> は CSP の対象外なので見ない。
+export function externalImageErrors(html) {
+  const body = html.replace(/<head[\s\S]*?<\/head>/i, '');
+  const urls = [
+    ...[...body.matchAll(/<(?:img|source|image)\b[^>]*\s(?:src|srcset|href)="(https?:[^"]+)"/gi)].map((m) => m[1]),
+    ...[...html.matchAll(/url\(\s*["']?(https?:[^"')]+)/gi)].map((m) => m[1]),
+  ];
+  const uniq = [...new Set(urls)];
+  if (uniq.length === 0) return [];
+  return [`外のサーバーの画像が ${uniq.length} 件ある（例：${uniq[0]}）。共有くんの CSP で表示されないので、ページの隣へ保存して相対パスで参照する`];
 }
 
 // 登壇・講演案件のページ（tasks/speaking*/・talks/ 配下）は、冒頭に案件ヘッダーを置く。
@@ -903,7 +1023,7 @@ export function imageAspectErrors(html) {
  *  語の一覧は personal/marp/tools/check-ai-smell.py の「和訳した用語」とそろえる */
 export function coinedTermErrors(html) {
   const text = html.replace(/<(style|script)[\s\S]*?<\/\1>/gi, '').replace(/<[^>]+>/g, ' ');
-  const wayaku = text.match(/指紋|記録帳|来歴|読み替え|読み替える|切り口|作り置き|縦に積|横に並ん|積み直|星[型形]|スター型|名前のテーブル|数字のテーブル|取り込みの係|素性の札|見るための窓|試し読み|足し上げ|足し込|事実の表/g);
+  const wayaku = text.match(/指紋|記録帳|来歴|読み替え|読み替える|切り口|作り置き|縦に積|横に並ん|積み直|星[型形]|スター型|名前のテーブル|数字のテーブル|取り込みの係|素性の札|(?<![車出天])窓(?![口側際辺])|試し読み|足し上げ|足し込|事実の表/g);
   return wayaku ? [`IT用語を自作の日本語へ置き換えた呼び名が${wayaku.length}件（例:「${[...new Set(wayaku)].slice(0, 5).join('・')}」）。ハッシュ値・ファクトテーブル・ディメンションテーブル・マテリアライズドビュー・縦持ちへの変換（unpivot）のように、技術用語で書き、やさしい説明は別の文で添える（writing-guide）`] : [];
 }
 
@@ -936,12 +1056,15 @@ export function localPathErrors(html) {
 export function cardHeadingErrors(html) {
   const body = (html.split(/<body[^>]*>/i)[1] ?? html).replace(/<!--[\s\S]*?-->/g, '').replace(/<(style|script|pre)\b[\s\S]*?<\/\1>/gi, '');
   const bad = [...body.matchAll(/<div class="card(?:\s[^"]*)?"[^>]*>\s*<(h[1-36])\b[^>]*>([\s\S]*?)<\/\1>/g)];
-  return bad.length ? [`カードの題が h4 以外で${bad.length}件（例:「${bad[0][2].replace(/<[^>]+>/g, '').trim().slice(0, 20)}」が <${bad[0][1]}>）。<div class="card"><h4>題</h4><div class="card-body">…</div></div> の形にする`] : [];
+  // カード1枚ずつ、題の直後が .card-body でないもの（本文が枠の端にくっつく。ページに1つでも card-body があると上の検査を通っていた）
+  const bare = [...body.matchAll(/<div class="card(?:\s[^"]*)?"[^>]*>\s*<h4\b[^>]*>((?:(?!<\/h4>)[\s\S])*)<\/h4>\s*(?!<div class="card-body)<(?!\/div>)/g)];
+  const out = bare.length ? [`本文が .card-body に入っていないカードが${bare.length}枚（例:「${bare[0][1].replace(/<[^>]+>/g, '').trim().slice(0, 20)}」）。スマホで文字が枠の端にくっつくので <div class="card"><h4>題</h4><div class="card-body">…</div></div> の形にする`] : [];
+  return bad.length ? [...out, `カードの題が h4 以外で${bad.length}件（例:「${bad[0][2].replace(/<[^>]+>/g, '').trim().slice(0, 20)}」が <${bad[0][1]}>）。<div class="card"><h4>題</h4><div class="card-body">…</div></div> の形にする`] : out;
 }
 
 export function briefIssues(html, file) {
   return {
-    errors: [...checkBriefStyle(html, file), ...figureErrors(html), ...emptyFigureErrors(html), ...narrowFigureErrors(html), ...contextErrors(html, path.resolve(file)), ...nowrapCellErrors(html),...caseHeaderErrors(html, path.resolve(file)), ...missingImages(html, file), ...imageAspectErrors(html), ...coinedTermErrors(html), ...localPathErrors(html), ...cardHeadingErrors(html)],
+    errors: [...checkBriefStyle(html, file), ...figureErrors(html), ...emptyFigureErrors(html), ...narrowFigureErrors(html), ...contextErrors(html, path.resolve(file)), ...originalMessageErrors(html), ...nowrapCellErrors(html),...caseHeaderErrors(html, path.resolve(file)), ...missingImages(html, file), ...externalImageErrors(html), ...imageAspectErrors(html), ...coinedTermErrors(html), ...localPathErrors(html), ...cardHeadingErrors(html)],
     warnings: styleWarnings(html),
   };
 }
@@ -980,4 +1103,20 @@ export function denseCards(html) {
     if (text.length > 120) out.push(m[1].replace(/<[^>]+>/g, '').trim());
   }
   return out;
+}
+
+/** .table-wrap・.card のどちらの中にも無い <table> の数 */
+export function bareTables(html) {
+  const body = (html.split(/<body\b/i)[1] ?? html).replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, '');
+  const stack = [];
+  let bare = 0;
+  for (const m of body.matchAll(/<(\/?)(div|section|figure|table)\b([^>]*)>/gi)) {
+    const [, close, tag, attrs] = m;
+    if (close) { stack.pop(); continue; }
+    if (tag.toLowerCase() === 'table') {
+      if (!stack.some((cls) => /\b(table-wrap|card)\b/.test(cls))) bare++;
+    }
+    stack.push(attrs.match(/class\s*=\s*"([^"]*)"/i)?.[1] ?? '');
+  }
+  return bare;
 }

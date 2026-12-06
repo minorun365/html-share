@@ -1,6 +1,6 @@
 // 索引が正本のときの publish：直したページと台帳に足されたページだけを載せ直す（live-publish.mjs）
 import assert from 'node:assert/strict';
-import { argsForEntry, planLivePublish } from './live-publish.mjs';
+import { argsForEntry, planLivePublish, planOnly } from './live-publish.mjs';
 
 const items = [
   { kind: 'page', slug: 'a', source: 'p/a.html', date: '2026-11-01T00:00:00.000Z' },
@@ -27,4 +27,14 @@ const skipped = planLivePublish({
 });
 assert.deepEqual(skipped, [], 'build が作らない行（account: me など）は台帳にあっても載せない');
 assert.deepEqual(argsForEntry({ share: true, slug: 's', standalone: 'corners' }), ['--slug', 's', '--standalone', 'corners', '--share', 'internal']);
+
+// --only：索引にあるページは今の設定のまま、無ければ台帳の行の値で、どちらにも無ければ載せない
+{
+  const items = [{ kind: 'page', source: 'a/deck.present.html', slug: 'deck' }, { kind: 'page', source: 'a/old.html', removed: true }];
+  const ledger = [{ path: 'a/new.present.html', stream: 'talk', standalone: 'corners' }, { path: 'a/old.html', title: '旧' }];
+  assert.deepEqual(planOnly({ rel: 'a/deck.present.html', items, ledgerEntries: ledger }), { rel: 'a/deck.present.html', args: [], why: 'changed' });
+  assert.deepEqual(planOnly({ rel: 'a/new.present.html', items, ledgerEntries: ledger }).args, ['--stream', 'talk', '--standalone', 'corners']);
+  assert.equal(planOnly({ rel: 'a/old.html', items, ledgerEntries: ledger }).why, 'new', '消したページは台帳の行から載せ直す');
+  assert.equal(planOnly({ rel: 'a/none.html', items, ledgerEntries: ledger }), null);
+}
 console.log('✅ 索引が正本のときの publish の載せ直しを検証しました');

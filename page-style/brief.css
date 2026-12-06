@@ -170,6 +170,17 @@ code{background:rgba(255,255,255,.7);border:1px solid var(--line);border-radius:
   font-size:12.5px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--blue-deep)}
 .wrap pre{background:#1c1c22;color:#eaeaf0;border-radius:12px;padding:14px 16px;overflow-x:auto}
 .wrap pre code{background:transparent;border:0;padding:0;color:#eaeaf0}
+.wrap pre{margin:16px 0 18px;line-height:1.6;font-size:13px;white-space:pre}
+.wrap pre code{line-height:inherit;font-size:inherit}
+/* Before/After の左右比較。節の section の上余白と区切りのバーを打ち消す */
+.ba{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start;margin:16px 0 18px}
+.ba>section{padding:0;margin:0;border:0;border-radius:12px;overflow:hidden;background:var(--surface);box-shadow:var(--surface-shadow)}
+.ba>section::before{display:none}
+.ba>section>h5{margin:0;padding:9px 16px;border:0;font-size:12px;font-weight:800;letter-spacing:.08em;line-height:1.6;color:#fff;background-image:var(--gray-grad)}
+.ba>section:last-child>h5,.ba>section.after>h5{background-image:var(--blue-grad)}
+.ba>section>pre{margin:0;border-radius:0}
+.ba .ba-body{padding:14px 16px 15px}
+@media (max-width:760px){.ba{grid-template-columns:1fr}}
 a{color:var(--blue-mid)}
 
 /* ══ v1 の部品を v2 へ寄せる層 ══

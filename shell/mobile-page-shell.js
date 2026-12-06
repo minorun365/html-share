@@ -26,6 +26,9 @@
   // 絞るのは iframe の中だけ。PCでトップから開いた場合は index.html が同じ操作を
   // 自前で重ねるので、ここでも出すと操作が2組ぶら下がる。
   if (!currentSlug || window.self !== window.top) return;
+  // 共有URL（/s/・/shared/・/public/）で開いた相手には、本人用のホームと「…」を出さない。
+  // 期限付きの共有URLは関所が本人用の写しを返すので、このスクリプトも相手の画面で動いてしまう
+  if (/^\/(s|shared|public)\//.test(location.pathname)) return;
   // ページが「ここではボタンを出さない」と合図した窓（映すマンの投影画面など、聴衆に見せる画面）では何もしない
   if (document.documentElement.dataset.kyoyukunShell === 'off') return;
   // standalone: corners のアプリ型ページ。スクロールで隠さず、常に角に出しておく

@@ -17,6 +17,7 @@
 // そのまま解決させるため。HTML には noindex の meta を差し込むだけで、
 // 元ファイルには一切触らない。生成時に noindex・モバイル上端制御だけを補う。
 
+import { staleGeneratedReason } from './stale-generated.mjs';
 import { liveExtensionEntries } from './share-extension.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -874,6 +875,16 @@ for (const entry of entries) {
   }
   if (CONTENT_ROOTS && !insideRoots(realpathSync(absPath))) {
     problems.push(`${relPath}: 実体が contentRoots の外にあるので飛ばしました`);
+    continue;
+  }
+  const stale = staleGeneratedReason(absPath);
+  if (stale) {
+    // 見つからないページと同じく、前に載せた版を S3 に残す（publish-sync.sh が .missing-sources を見て消さない）
+    problems.push(`${relPath}: ${stale}`);
+    missingSources.push({
+      relPath,
+      slug: typeof entry === 'object' && typeof entry.slug === 'string' && entry.slug.trim() ? sanitize(entry.slug.trim()) : null,
+    });
     continue;
   }
 

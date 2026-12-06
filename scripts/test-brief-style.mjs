@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const testHome = mkdtempSync(path.join(tmpdir(), 'brief-style-'));
 writeFileSync(path.join(testHome, 'instance.json'), JSON.stringify({ themesDir: fileURLToPath(new URL('../examples/themes', import.meta.url)) }));
 process.env.MY_BRIEFS_HOME = testHome;
-const { bigNumberFigures, caseHeaderErrors, checkBriefStyle, contextErrors, emptyFigureErrors, figureErrors, imageAspectErrors, nowrapCellErrors } = await import('./check-brief-style.mjs');
+const { undefinedClasses, bareTables, bigNumberFigures, caseHeaderErrors, checkBriefStyle, contextErrors, emptyFigureErrors, originalMessageErrors, figureErrors, imageAspectErrors, nowrapCellErrors, cardHeadingErrors } = await import('./check-brief-style.mjs');
 
 const canonical = `<!doctype html><html><head><style>
 :root{--blue-deep:#0e0d6a;--blue:#0a4695;--blue-mid:#0862aa;--blue-bright:#0aa0dc;--blue-soft:#eaf2fb;--blue-line:#cfe0f2;--blue-grad:linear-gradient(135deg,#0e0d6a 0%,#0a4695 45%,#0862aa 68%,#01b6ec 100%);--ink:#15151a;--sub:#4a4a54;--mut:#767680;--line:#e8e8ee;--soft:#f7f8fa;--gray-grad:linear-gradient(135deg,#2f2f37 0%,#474751 55%,#6a6a75 100%);--gold:#f0b21f;--gold-deep:#8a5a00;--gold-soft:#fdf5e0}
@@ -61,6 +61,14 @@ const nowrapCss = '<style>.wrap td:first-child{white-space:nowrap}</style>';
 const longCell = `<html><head>${nowrapCss}</head><body><table><tbody><tr><td>元デッキと1枚ずつ突き合わせてから完成と言う</td><td>説明</td></tr></tbody></table></body></html>`;
 assert.equal(nowrapCellErrors(longCell).length, 1);
 assert.deepEqual(nowrapCellErrors(longCell.replace('元デッキと1枚ずつ突き合わせてから完成と言う', '元デッキ照合')), []);
+
+// カード1枚ずつ、本文が .card-body に入っているかを見る
+{
+  const ok = '<html><body><div class="card"><h4>題</h4><div class="card-body"><p>本文</p></div></div></body></html>';
+  const bare = '<html><body><div class="card"><h4>題</h4><div class="card-body"><p>本文</p></div></div><div class="card"><h4>題2</h4><p>本文</p></div></body></html>';
+  assert.deepEqual(cardHeadingErrors(ok), []);
+  assert.equal(cardHeadingErrors(bare).length, 1, 'card-body の抜けたカードを検出できない');
+}
 
 console.log('✅ 共有くんスタイル検査: 正常系・違反系ともに確認しました');
 
@@ -156,6 +164,11 @@ console.log('✅ 画像の縦横比の検査を確認しました');
   assert.equal(flatFigureCount(page('<svg><rect class="s-deep"/><rect/><rect/></svg>')), 0);
   assert.equal(flatFigureCount(page('<svg><rect fill="var(--blue-bright)"/><rect/><rect/></svg>')), 0);
   assert.equal(flatFigureCount('<html><body><svg><rect/><rect/><rect/></svg></body></html>'), 0, 'v1 のページは対象外');
+  const { darkFaceTextCount } = await import('./check-brief-style.mjs');
+  assert.equal(darkFaceTextCount(page('<svg><rect class="s-deep" x="0" y="0" width="100" height="50"/><text class="on-light" x="50" y="25">a</text></svg>')), 1, '濃い面に淡い面用の文字');
+  assert.equal(darkFaceTextCount(page('<svg><rect class="s-2" x="0" y="0" width="100" height="50"/><text class="on-dark" x="50" y="25">a</text></svg>')), 1, 'brief.css に無い on-dark');
+  assert.equal(darkFaceTextCount(page('<svg><rect class="s-deep" x="0" y="0" width="100" height="50"/><text class="on-deep" x="50" y="25">a</text></svg>')), 0);
+  assert.equal(darkFaceTextCount(page('<svg><rect class="s-deep" x="0" y="0" width="100" height="50"/><text class="on-light" x="150" y="25">a</text></svg>')), 0, '濃い面の外の文字');
   assert.deepEqual(figureErrors('<body><svg class="brief-defs"><defs></defs></svg><p>x</p></body>').length, 1);
   const withDefs = ensureBriefDefs('<html><body><p>本文</p></body></html>');
   assert.ok(withDefs.includes('id="brief-deep"'));
@@ -237,4 +250,29 @@ assert.deepEqual(emptyFigureErrors('<body><svg class="brief-defs"><defs></defs><
   if (narrowFigureErrors(tall).length !== 1) throw new Error('縦長だけの図を止めていない');
   if (narrowFigureErrors(both).length || narrowFigureErrors(icon).length) throw new Error('描き分けた図・アイコンを誤って止めた');
   console.log('OK narrowFigureErrors');
+}
+
+// 返信の下書きがあるページは相手の原文を載せる
+const replyPage = canonical.replace('<h2>節</h2>', '<h2>山田さんへの返信の下書き</h2>');
+assert.equal(originalMessageErrors(replyPage).length, 1);
+assert.deepEqual(originalMessageErrors(replyPage.replace('<h3>', '<div class="original-message">原文 12/3迄</div><h3>')), []);
+assert.deepEqual(originalMessageErrors(replyPage.replace('<head>', '<head><meta name="brief-original" content="none">')), []);
+assert.deepEqual(originalMessageErrors(canonical), []);
+
+// v2 の表は .table-wrap かカードで包む。裸の表は地の上で角が角張って見える
+const tableRow = '<table><thead><tr><th>a</th></tr></thead><tbody><tr><td>b</td></tr></tbody></table>';
+assert.equal(bareTables(`<body><section>${tableRow}</section></body>`), 1, '裸の表を見逃した');
+assert.equal(bareTables(`<body><section><div class="table-wrap">${tableRow}</div></section></body>`), 0);
+assert.equal(bareTables(`<body><div class="card"><div class="card-body">${tableRow}</div></div></body>`), 0);
+assert.equal(bareTables(`<body><div class="table-wrap">${tableRow}</div><p>x</p>${tableRow}</body>`), 1, '包みを閉じたあとの表を見逃した');
+
+// 定義の無いクラス（何も塗られず黒文字になる）を拾い、目印・ページの <style>・<script> にある名前は拾わない
+{
+  const css = '.card{color:#000}.on-deep{fill:#fff}';
+  const page = (body, head = '') => `<!doctype html><html data-brief="glass"><head>${head}</head><body>${body}</body></html>`;
+  assert.deepEqual(undefinedClasses(page('<div class="card context"><span class="sent">a</span><code class="language-js">x</code></div>'), css), []);
+  assert.deepEqual(undefinedClasses(page('<text class="on-dark">a</text><span class="red">b</span>'), css), ['on-dark', 'red']);
+  assert.deepEqual(undefinedClasses(page('<span class="red">b</span>', '<style>.wrap .red{color:#c00}</style>'), css), []);
+  assert.deepEqual(undefinedClasses(page('<span class="open">b</span><script>el.classList.add("open")</script>'), css), []);
+  assert.deepEqual(undefinedClasses('<html><body><span class="red">v1</span></body></html>', css), []);
 }

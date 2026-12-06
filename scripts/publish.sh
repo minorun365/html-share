@@ -43,11 +43,20 @@ lowband_active() {
 if [ "${INSTANCE_PAGE_INDEX:-}" = "live" ]; then
   echo "ℹ️  このインスタンスは索引が正本です。直したページと台帳に足されたページを1ページずつ載せ、画面の部品を送ります"
   # 同時に打った publish どうしで同じページを2回載せないよう、いつもの publish と同じロックを取る
-  live_lock="${MY_BRIEFS_LOCK_DIR:-/tmp/my-briefs-publish.lock}"
+  # ロックはインスタンスごと（個人用と仕事用の publish が互いを待たない）。止まった publish が残したロックは、
+  # 中の pid のプロセスがもう無ければ外す
+  live_lock="${MY_BRIEFS_LOCK_DIR:-/tmp/my-briefs-publish-$(printf '%s' "$PWD" | shasum | cut -c1-8).lock}"
   got_lock=0
-  for _ in $(seq 1 "${PUBLISH_LOCK_WAIT:-120}"); do if mkdir "$live_lock" 2>/dev/null; then got_lock=1; break; fi; sleep 1; done
+  for _ in $(seq 1 "${PUBLISH_LOCK_WAIT:-120}"); do
+    if mkdir "$live_lock" 2>/dev/null; then got_lock=1; break; fi
+    holder=$(cat "$live_lock/pid" 2>/dev/null || true)
+    if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then rm -rf "$live_lock"; continue; fi
+    sleep 1
+  done
   [ "$got_lock" = 1 ] || { echo "❌ 別の publish が終わりません（$live_lock）" >&2; exit 1; }
-  trap 'rmdir "$live_lock" 2>/dev/null || true' EXIT
+  printf '%s\n' "$$" > "$live_lock/pid"
+  trap 'rm -rf "$live_lock" 2>/dev/null || true' EXIT
+  # 載せ直しと、手元の一覧の作り直しを1回の索引の読み出しで行う（index-sync --pull を別に打たない）
   node "$ENGINE_DIR/scripts/live-publish.mjs"
   # 期限を過ぎた共有の片付けと保管庫への移動を1日1回（台帳のころは build が publish のたびにやっていた）。
   # 材料（.retention-state.json）は6時間より古ければ取り直す。失敗しても止めない：材料が古いと1件も移さない
@@ -63,8 +72,8 @@ if [ "${INSTANCE_PAGE_INDEX:-}" = "live" ]; then
       else echo "⚠️  保管庫への移動に失敗しました（次の publish でやり直します）" >&2; fi
     fi
   fi
-  node "$ENGINE_DIR/scripts/shell-put.mjs"
-  node "$ENGINE_DIR/scripts/index-sync.mjs" --pull
+  # 画面の部品は、前回送った物と中身が同じなら送らない（shell-put.mjs が .shell-put-stamp で判定）
+  node "$ENGINE_DIR/scripts/shell-put.mjs" --if-changed
   exit 0
 fi
 
@@ -86,7 +95,8 @@ fi
 # 仕事の中身らしいページが個人用へ載りかけていたら警告する（instance.json の workSignals があるインスタンスだけ。止めない）
 node "$ENGINE_DIR/scripts/check-work-signals.mjs" || true
 
-LOCK_DIR="${MY_BRIEFS_LOCK_DIR:-/tmp/my-briefs-publish.lock}"
+# ロックはインスタンスごと（publish.sh の live の枝と同じ名前。個人用と仕事用が互いを待たない）
+LOCK_DIR="${MY_BRIEFS_LOCK_DIR:-/tmp/my-briefs-publish-$(printf '%s' "$PWD" | shasum | cut -c1-8).lock}"
 PENDING_FILE="$PWD/.publish-pending"
 SYNC_LABEL="${INSTANCE_SYNC_LABEL:-}"
 MAX_WAIT="${PUBLISH_LOCK_WAIT:-120}"

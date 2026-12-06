@@ -1151,7 +1151,13 @@ footer {
     return empty;
   }
 
-  function render(items) {
+  // Mac どうしの受け渡しにだけ使うカード。本人が押すことは無く、5分おきの係が拾って閉じるので一覧に出さない。
+  // 手順カード（handoff-recipe）と、承認を待たない引き継ぎ（routine-handoff-auto）。失敗したときは別のカードで知らせる
+  const MACHINE_SESSIONS = new Set(['handoff-recipe', 'routine-handoff-auto']);
+  const isMachineCard = (item) => MACHINE_SESSIONS.has(item.sessionId) && item.status !== 'completed';
+
+  function render(allItems) {
+    const items = allItems.filter((item) => !isMachineCard(item));
     const open = items.filter((item) => item.status !== 'completed');
     const completed = items.filter((item) => item.status === 'completed');
     const requests = open.filter(isRequest);

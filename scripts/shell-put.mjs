@@ -1,12 +1,16 @@
 #!/usr/bin/env node
 // 画面の部品（一覧の index.html・JS・アイコン・オフライン用のファイルなど）だけを作って S3 へ送る。
 //
-//   node scripts/engine.mjs shell-put.mjs [--dry-run]
+//   node scripts/engine.mjs shell-put.mjs [--dry-run] [--if-changed]
+//
+// --if-changed … 作った部品の中身とヘッダーが、前回送ったとき（インスタンスの .shell-put-stamp）と同じなら送らない。
+// npm run publish は毎回これで打つ（ページだけ直した publish で、部品を毎回 S3 へ送り直さない）。
 //
 // 索引が正本のインスタンスでは、ページは1ページずつ載せる（page-put.mjs）ので、エンジンの画面を直したときだけこれを打つ。
 // ページのフォルダと一覧（manifest.json）には触らない。S3 から何も消さない。
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { awsProfile, awsRegion, ENGINE_DIR, INSTANCE_DIR, stackOutputs } from './instance.mjs';
@@ -27,6 +31,16 @@ export function groupFiles(files) {
     { files: js, headers: ['--content-type', 'application/javascript', '--cache-control', 'no-store, max-age=0'] },
     { files: rest, headers: [] },
   ].filter((group) => group.files.length > 0);
+}
+
+/** 送る部品の中身とヘッダーをまとめた値（送り先のバケットも含める。別のスタックへ向けたら送り直す） */
+export function shellStamp(groups, readFile, bucket) {
+  const hash = createHash('sha256').update(String(bucket));
+  for (const group of groups) {
+    hash.update(JSON.stringify(group.headers));
+    for (const file of [...group.files].sort()) hash.update(`\0${file}\0`).update(readFile(file));
+  }
+  return hash.digest('hex');
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
@@ -54,10 +68,18 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(im
   }
   const bucket = stackOutputs()?.BucketName;
   if (!bucket) throw new Error('cdk-outputs.json に BucketName がありません');
-  for (const group of groupFiles(files)) {
+  const groups = groupFiles(files);
+  const stampFile = path.join(INSTANCE_DIR, '.shell-put-stamp');
+  const stamp = shellStamp(groups, (f) => readFileSync(path.join(INSTANCE_DIR, 'site', f)), bucket);
+  if (process.argv.includes('--if-changed') && existsSync(stampFile) && readFileSync(stampFile, 'utf8').trim() === stamp) {
+    console.log(`🖼  画面の部品は前回送った物と同じです（${files.length} ファイル、送りません）`);
+    process.exit(0);
+  }
+  for (const group of groups) {
     execFileSync('aws', ['s3', 'cp', 'site/', `s3://${bucket}/`, '--recursive', '--exclude', '*',
       ...group.files.flatMap((f) => ['--include', f]), ...group.headers,
       '--only-show-errors', '--profile', awsProfile(), '--region', awsRegion()], { cwd: INSTANCE_DIR, stdio: ['ignore', 'inherit', 'inherit'] });
   }
+  writeFileSync(stampFile, `${stamp}\n`);
   console.log(`🖼  画面の部品 ${files.length} ファイルを送りました`);
 }

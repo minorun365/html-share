@@ -29,13 +29,45 @@ export async function openStore() {
   return dynamoStore({ tableName, region: awsRegion(), profile: awsProfile() });
 }
 
+// ── 索引の全件の控え ──
+// 表から遠い回線では、表の全件読み（Scan）1回に1分以上かかる。1ページだけ載せるときに要るのは
+// テーマの定義と手元の一覧の材料だけなので、前回読んだ全件の控えを使い、そのページの項目だけを表から1件ずつ読み直す。
+// 控えが古くても、S3 へ送る物と表へ書く物は変わらない（ずれるのは手元の一覧の写しだけで、次の全件読みで揃う）。
+export const SCAN_CACHE_FILE = '.index-scan-cache.json';
+const SCAN_CACHE_MAX_HOURS = Number(process.env.MY_BRIEFS_SCAN_CACHE_HOURS ?? 12);
+
+// 控えから作った項目を書き戻すときは、控えの日付（実際に全件を読んだ時刻）を引き継ぐ。今の時刻にすると控えが古くならない
+let cachedSavedAt = null;
+export function saveScanCache(items, dir = INSTANCE_DIR, savedAt = cachedSavedAt ?? new Date().toISOString()) {
+  try { writeFileSync(path.join(dir, SCAN_CACHE_FILE), JSON.stringify({ savedAt, items })); } catch { /* 控えが書けなくても載せる処理は続ける */ }
+}
+
+/** 控えが新しければ項目を返す。無い・古い・壊れている・MY_BRIEFS_FRESH_INDEX=1 なら null */
+export function loadScanCache({ dir = INSTANCE_DIR, now = Date.now(), maxHours = SCAN_CACHE_MAX_HOURS } = {}) {
+  if (process.env.MY_BRIEFS_FRESH_INDEX === '1') return null;
+  try {
+    const { savedAt, items } = JSON.parse(readFileSync(path.join(dir, SCAN_CACHE_FILE), 'utf8'));
+    if (!Array.isArray(items) || !(now - Date.parse(savedAt) <= maxHours * 3600e3)) return null;
+    cachedSavedAt = savedAt;
+    return items;
+  } catch { return null; }
+}
+
+/** 控えの項目のうち、表から読み直した項目（null は「表に無い」）で差し替える */
+export function mergeFresh(items, fresh) {
+  const keys = new Set(Object.keys(fresh));
+  return [...items.filter((item) => !keys.has(item.pk)), ...Object.values(fresh).filter(Boolean)];
+}
+
 /**
  * 索引から作った一覧を、手元の site/ にも写す（URL引き・共有URLの発行など、手元の一覧を読む道具のため）。
  * 配るのは Lambda が作る S3 側の一覧で、この写しは送らない。
  */
 export async function writeLocalViews(store, items = null) {
   // items を渡されたら読み直さない（細い回線では表の全件読みに数十秒かかるため）
-  const { index, shelfItems } = indexFromItems(items ?? await store.scan());
+  const all = items ?? await store.scan();
+  saveScanCache(all, INSTANCE_DIR, items ? undefined : new Date().toISOString());
+  const { index, shelfItems } = indexFromItems(all);
   const now = new Date();
   const today = new Date(now.getTime() + 9 * 3600e3).toISOString().slice(0, 10);
   const views = viewsFromIndex(index, { shelfItems, today, generatedAt: now.toISOString(), manifestViews });
@@ -172,7 +204,17 @@ async function main() {
   });
   const previous = isNew ? null : await store.get(pageKey(slug));
   const entry = entryFor({ relPath, slug, meta, flags, previous });
-  const items = await store.scan();
+  // live-publish.mjs が続けて何ページも載せるときは、最初に1回だけ読んだ索引の項目を受け取る（1ページごとに全件を読まない）
+  let items;
+  if (process.env.MY_BRIEFS_INDEX_ITEMS) items = JSON.parse(readFileSync(process.env.MY_BRIEFS_INDEX_ITEMS, 'utf8'));
+  else {
+    const cached = loadScanCache();
+    if (cached) {
+      // このページの項目だけは表の今の値にする（slug と前の状態は上で表から読んだ物を使う）
+      items = mergeFresh(cached, { [pageKey(slug)]: previous ? { pk: pageKey(slug), kind: 'page', ...previous } : null,
+        [sourceKey(relPath)]: await store.get(sourceKey(relPath)) });
+    } else items = await store.scan();
+  }
   const { index } = indexFromItems(items);
 
   // そのページのフォルダだけを作る
@@ -229,6 +271,8 @@ async function main() {
   if (isNew && entry.movedFrom) written.push({ pk: sourceKey(entry.movedFrom), kind: 'src', slug });
   const writtenKeys = new Set(written.map((item) => item.pk));
   const fresh = await writeLocalViews(store, [...items.filter((item) => !writtenKeys.has(item.pk)), ...written]);
+  // 呼び出し元（live-publish.mjs）が次のページへ渡す項目を直せるよう、書いた項目を返す
+  if (process.env.MY_BRIEFS_WRITTEN_ITEMS) writeFileSync(process.env.MY_BRIEFS_WRITTEN_ITEMS, JSON.stringify(written));
   if (ownerState(previous) !== ownerState(page)) syncOwners(fresh);
 
   console.log(`✅ ${isNew ? '載せました' : '更新しました'}  ${page.title}`);
