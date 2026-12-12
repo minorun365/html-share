@@ -27,7 +27,10 @@ import { dirname, join } from 'node:path';
 
 const require = createRequire(import.meta.url);
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+// 普段使いの Chrome ではなく検査専用の chrome-headless-shell で撮る（mac/lib/headless-chrome.cjs）。
+// その部品が無い環境（公開版の clone など）では Google Chrome を使う
+const CHROME = (() => { try { return require('../../mac/lib/headless-chrome.cjs').headlessChrome(); } catch { return null; } })()
+  || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 
 const PUPPETEER_CANDIDATES = [
   '/opt/homebrew/lib/node_modules/@marp-team/marp-cli/node_modules/puppeteer-core',

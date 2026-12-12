@@ -278,9 +278,9 @@ export function route({ label = '経路図', from, to, caption }) {
   let prev = 64;
   to.forEach((tg) => {
     const yc = y + 24;
-    const d = `M30,${prev} L30,${yc} L52,${yc}`;
+    const d = `M30,${prev} L30,${yc} L44,${yc}`;
     prev = yc;
-    t.push(tg.dashed ? dashed(d) : L(d), arrowR(60, yc), R('s-tile', 64, y, 266, 48, 8),
+    t.push(tg.dashed ? dashed(d) : L(d), arrowR(56, yc), R('s-tile', 64, y, 266, 48, 8),  // 矢印の先と箱の間を8pxあける（4pxだと check:svg-text が近すぎると止める）
       T(197, yc + (tg.sub ? -3 : 5), 14, fit(tg.label, 14, 250, '届く先'), { w: 700 }));
     if (tg.sub) t.push(T(197, yc + 16, 12.5, fit(tg.sub, 12.5, 250, '届く先の補足'), { fill: MUT }));
     y += 60;

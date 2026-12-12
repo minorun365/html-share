@@ -267,6 +267,8 @@ svg.brief-defs{position:absolute;width:0;height:0;overflow:hidden}
 :root[data-brief] svg .s-arrow{fill:var(--fig-line);stroke:none}
 :root[data-brief] svg .on-deep{fill:#fff}
 :root[data-brief] svg .on-light{fill:var(--fig-on)}
+/* 箱の中に「題」と「説明」を書くとき、題の <text> に box-t を足す（例 class="on-deep box-t"）。太く一回り大きくして説明と見分ける */
+:root[data-brief] svg .box-t{font-weight:800;font-size:17.5px;letter-spacing:.01em}
 
 /* ガラスのぼかしは PC だけ（スマホはスクロールが重くなる） */
 @media (min-width:46.0625rem){

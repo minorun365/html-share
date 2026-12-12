@@ -69,6 +69,8 @@ export function instanceConfig() {
     shareReview: file.shareReview ?? {},
     asciiLabelPrefixes: file.asciiLabelPrefixes ?? [],
     flatThemeDirs: file.flatThemeDirs ?? [],
+    // 案件ページを入れない横断テーマ（キー→何を入れるテーマか）。hub-streams.mjs が page:add・page:put で止める
+    hubStreams: file.hubStreams ?? {},
     logBucket: file.logBucket ?? null,
     resourcePrefix: file.resourcePrefix ?? null,
     siteTheme: file.siteTheme ?? null,

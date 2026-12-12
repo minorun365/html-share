@@ -18,6 +18,7 @@ import { ownersFromIndex, viewsFromIndex } from './index-items.mjs';
 import { manifestViews } from './manifest-views.mjs';
 import { dynamoStore, fileStore, indexFromItems, pageKey, resolveSlug, sourceKey } from './index-store.mjs';
 import { readPageMeta } from './page-meta.mjs';
+import { hubStreamError } from './hub-streams.mjs';
 import { liveExtensionEntries } from './share-extension.mjs';
 import { sanitize, shortHash } from './slug.mjs';
 
@@ -110,6 +111,7 @@ export function parseArgs(argv) {
   const rest = [];
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--dry-run') flags.dryRun = true;
+    else if (argv[i] === '--hub') flags.hub = true;
     else if (argv[i].startsWith('--')) { flags[argv[i].slice(2)] = argv[i + 1]; i += 1; }
     else rest.push(argv[i]);
   }
@@ -188,6 +190,8 @@ async function main() {
     console.error('使い方: page-put.mjs <HTMLのパス> [--stream テーマ] [--title 題] [--account work|me|both] [--share public|internal|off] [--until 日付] [--dry-run]');
     process.exit(2);
   }
+  const hubError = hubStreamError(flags.stream, flags.hub);
+  if (hubError) throw new Error(hubError);
   const absPath = realpathSync(path.resolve(process.env.INIT_CWD ?? process.cwd(), rest[0]));
   const base = repoBase();
   if (!absPath.startsWith(base + path.sep)) throw new Error(`${absPath} は ${base} の外にあります`);

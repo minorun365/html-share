@@ -3,7 +3,7 @@
 // 線の飛び出し（文字に当たらない分岐線・枝）は拾えないので図ごとの画像で目視する
 const p=require('puppeteer-core');
 // Mac は Google Chrome、クラウド（Linux）は Playwright 同梱の Chromium で開く
-function chromeLaunch(){const fs=require('fs');const mac='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';if(fs.existsSync(mac))return{executablePath:mac,headless:'new'};let exe=process.env.CHROME_PATH;if(!exe){try{exe=require('playwright').chromium.executablePath()}catch{}}return{executablePath:exe,headless:'new',args:['--no-sandbox']}}
+function chromeLaunch(){const fs=require('fs');let mac=null;try{mac=require('../../mac/lib/headless-chrome.cjs').headlessChrome()}catch{const g='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';if(fs.existsSync(g))mac=g}if(mac)return{executablePath:mac,headless:'new'};let exe=process.env.CHROME_PATH;if(!exe){try{exe=require('playwright').chromium.executablePath()}catch{}}return{executablePath:exe,headless:'new',args:['--no-sandbox']}}
 (async()=>{const b=await p.launch(chromeLaunch());
 const pg=await b.newPage();await pg.setViewport({width:1200,height:900});await pg.goto('file://'+process.argv[2]);
 const r=await pg.evaluate(()=>{const out=[];[...document.querySelectorAll('svg')].forEach((s,i)=>{

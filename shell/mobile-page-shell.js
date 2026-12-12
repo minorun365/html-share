@@ -182,6 +182,14 @@
       }
       .issue { grid-column: 1 / -1; border-color: var(--blue); background: var(--blue); color: #fff; font-weight: 600; }
       .issue:disabled { opacity: .72; }
+      /* 自動のコピーが断られたときだけ出す。前にコピーしていた別のURLを貼ってしまわないよう、
+         「まだコピーされていない」ことを赤で示し、押し直すボタンをその場に置く（ブラウザの prompt() は使わない） */
+      .share-fallback { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .45rem; }
+      .share-fallback[hidden] { display: none; }
+      .share-fallback-note { grid-column: 1 / -1; margin: 0; color: var(--danger); font-size: .74rem; font-weight: 600; line-height: 1.45; }
+      .share-url { min-width: 0; min-height: 2.4rem; padding: .4rem .55rem; border: 1px solid var(--line); border-radius: .6rem; background: #fff; color: var(--ink); font-size: 16px; }
+      .share-url[hidden], .copy-again[hidden] { display: none; }
+      .copy-again { min-height: 2.4rem; padding: .4rem .8rem; border: 1px solid var(--blue); border-radius: .6rem; background: #fff; color: var(--blue); font-size: 16px; font-weight: 600; cursor: pointer; }
       .share-toast {
         width: min(18rem, calc(100vw - 1.1rem));
         padding: .7rem .85rem;
@@ -230,6 +238,11 @@
       <label>公開範囲<select class="scope"><option value="i">社内限定</option><option value="p">IP制限なし</option></select></label>
       <label>有効日数<select class="days"><option>1</option><option>3</option><option selected>7</option><option>14</option><option>30</option></select></label>
       <button class="issue" type="button">発行してコピー</button>
+      <div class="share-fallback" role="alert" hidden>
+        <p class="share-fallback-note"></p>
+        <input class="share-url" type="text" readonly aria-label="発行した共有URL">
+        <button class="copy-again" type="button">コピー</button>
+      </div>
     </div>
     <div class="share-toast" role="status" hidden>
       <strong>コピーしました</strong>
@@ -246,6 +259,9 @@
   const shareToast = $('.share-toast');
   const popoverDismiss = $('.popover-dismiss');
   const issue = $('.issue');
+  const shareFallback = $('.share-fallback');
+  const shareUrlField = $('.share-url');
+  const copyAgain = $('.copy-again');
   let shareToastTimer = 0;
   // 個人のページ（build.mjs が data-account="me" を付ける）では個人の一覧・表示設定を使う。
   // URL は仕事のページと同じ形。トップ画面（shell/index.html）と対
@@ -464,6 +480,7 @@
   $('.share').addEventListener('click', () => {
     actionMenu.hidden = true;
     sharePanel.hidden = false;
+    shareFallback.hidden = true;
     shareToast.hidden = true;
     popoverDismiss.hidden = false;
     more.setAttribute('aria-expanded', 'true');
@@ -487,24 +504,80 @@
     }
   });
 
-  // 一覧の枠（別ホストの iframe）の中でも写せるように、Clipboard API が断られたら選択してコピーする方法も試す。
+  // 発行してコピーの流れ。署名は管理面への fetch（閲覧面）か crypto.subtle（管理面）で待ちが入る。
+  // 待ったあとで writeText を呼ぶと、ボタンを押した操作の扱い（transient activation）が切れていて、
+  // ブラウザが黙って断ることがある。断られると、前にコピーしていた別のURLがクリップボードに残ったままになる
+  // その状態で貼ると、相手へ別のURLを送ってしまう。
+  // そこで、押した直後に ClipboardItem へ URL の Promise を渡して書き込みを予約する（Safari・Chrome とも、
+  // 中身が後から決まっても操作の扱いを保つ）。それも断られたら writeText → execCommand の順に試す。
   // 枠には allow="clipboard-write" を付けてある（2026-11-30、閲覧面を分けたあと「自分でコピーして」の窓が毎回出ていた）
-  async function copyUrl(text) {
+  async function copyText(textPromise) {
+    if (navigator.clipboard?.write && window.ClipboardItem) {
+      try {
+        await navigator.clipboard.write([new ClipboardItem({
+          'text/plain': Promise.resolve(textPromise).then((text) => new Blob([text], { type: 'text/plain' })),
+        })]);
+        return true;
+      } catch (error) {
+        console.warn('ClipboardItem でのコピーが断られました', error);
+      }
+    }
+    const text = await textPromise;
     try {
       await navigator.clipboard.writeText(text);
-      return;
+      return true;
     } catch (error) {
-      const area = document.createElement('textarea');
-      area.value = text;
-      area.setAttribute('readonly', '');
-      area.style.cssText = 'position:fixed;top:0;left:0;opacity:0;pointer-events:none';
-      document.body.appendChild(area);
-      area.select();
-      const ok = (() => { try { return document.execCommand('copy'); } catch { return false; } })();
-      area.remove();
-      if (!ok) throw error;
+      console.warn('writeText でのコピーが断られました', error);
     }
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.cssText = 'position:fixed;top:0;left:0;opacity:0;pointer-events:none';
+    document.body.appendChild(area);
+    area.select();
+    const ok = (() => { try { return document.execCommand('copy'); } catch { return false; } })();
+    area.remove();
+    return ok;
   }
+
+  function showCopied(expiresAt) {
+    const expires = new Date(expiresAt * 1000).toLocaleString('ja-JP', {
+      timeZone: displayTimeZone(), month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
+    });
+    sharePanel.hidden = true;
+    shareFallback.hidden = true;
+    more.setAttribute('aria-expanded', 'false');
+    shareToast.querySelector('.toast-meta').textContent = `${expires}まで有効`;
+    shareToast.hidden = false;
+    popoverDismiss.hidden = false;
+    clearTimeout(shareToastTimer);
+    shareToastTimer = setTimeout(closePopovers, 2500);
+  }
+
+  // コピーできなかったことをパネルの中で伝える。成功と見分けがつくよう赤字にし、トーストは出さない
+  function showCopyFailure(message, url = '') {
+    shareFallback.querySelector('.share-fallback-note').textContent = message;
+    shareUrlField.value = url;
+    shareUrlField.hidden = !url;
+    copyAgain.hidden = !url;
+    shareFallback.hidden = false;
+    sharePanel.hidden = false;
+    popoverDismiss.hidden = false;
+  }
+
+  let pendingExpiresAt = 0;
+  copyAgain.addEventListener('click', async () => {
+    const url = shareUrlField.value;
+    if (!url) return;
+    // ここは押した直後なので、ふつうはそのまま書き込める
+    if (await copyText(url)) {
+      showCopied(pendingExpiresAt);
+      return;
+    }
+    shareUrlField.focus();
+    shareUrlField.select();
+    showCopyFailure('まだコピーされていません。URLを選んだ状態にしたので、⌘C（スマホは長押し）でコピーしてください', url);
+  });
 
   issue.addEventListener('click', async () => {
     if (!currentPage) return;
@@ -515,28 +588,26 @@
       mode === 'p' &&
       !confirm(`「${currentPage.title}」をIP制限なしで${days}日間共有します。よろしいですか？`)
     ) return;
+    const slug = currentPage.slug;
+    const expiresAt = Math.floor(Date.now() / 1000) + days * 24 * 60 * 60;
+    // await より前に署名を始め、同じ Promise をコピーへ渡す（上の copyText の説明）
+    const urlPromise = signShare(`${mode}:${expiresAt}:${slug}`)
+      .then((signature) => `${SHARE_ORIGIN}/s/${mode}/${expiresAt}/${signature}/${slug}/index.html`);
+    urlPromise.catch(() => {});
     issue.disabled = true;
     issue.textContent = '発行中…';
-    let generatedUrl = '';
+    shareFallback.hidden = true;
+    pendingExpiresAt = expiresAt;
     try {
-      const expiresAt = Math.floor(Date.now() / 1000) + days * 24 * 60 * 60;
-      const signature = await signShare(`${mode}:${expiresAt}:${currentPage.slug}`);
-      generatedUrl = `${SHARE_ORIGIN}/s/${mode}/${expiresAt}/${signature}/${currentPage.slug}/index.html`;
-      await copyUrl(generatedUrl);
-      const expires = new Date(expiresAt * 1000).toLocaleString('ja-JP', {
-        timeZone: displayTimeZone(), month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
-      });
-      sharePanel.hidden = true;
-      more.setAttribute('aria-expanded', 'false');
-      shareToast.querySelector('.toast-meta').textContent = `${expires}まで有効`;
-      shareToast.hidden = false;
-      popoverDismiss.hidden = false;
-      clearTimeout(shareToastTimer);
-      shareToastTimer = setTimeout(closePopovers, 2500);
+      const copied = await copyText(urlPromise);
+      const url = await urlPromise;
+      if (copied) showCopied(expiresAt);
+      else showCopyFailure('発行しましたが、まだコピーされていません。下の「コピー」を押してください', url);
     } catch (error) {
       console.error(error);
-      issue.textContent = generatedUrl ? 'URLを表示しました' : '発行できませんでした';
-      if (generatedUrl) prompt('このURLをコピーしてください', generatedUrl);
+      const url = await urlPromise.catch(() => '');
+      if (url) showCopyFailure('発行しましたが、まだコピーされていません。下の「コピー」を押してください', url);
+      else showCopyFailure(error?.message || '共有URLを発行できませんでした');
     } finally {
       issue.disabled = false;
       issue.textContent = '発行してコピー';

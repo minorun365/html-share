@@ -558,6 +558,13 @@ body.page-open #page-actions { display: block; }
   font-weight: 600; cursor: pointer;
 }
 #page-share-issue:disabled { opacity: .72; }
+/* 自動のコピーが断られたときだけ出す。前にコピーしていた別のURLを貼ってしまわないよう、
+   「まだコピーされていない」ことを赤で示し、押し直すボタンをその場に置く（ブラウザの prompt() は使わない） */
+#page-share-fallback { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .45rem; }
+#page-share-fallback[hidden], #page-share-url[hidden], #page-share-copy-again[hidden] { display: none; }
+#page-share-fallback .share-fallback-note { grid-column: 1 / -1; margin: 0; color: #d92d20; font-size: .74rem; font-weight: 600; line-height: 1.45; }
+#page-share-url { min-width: 0; min-height: 2.4rem; padding: .4rem .55rem; border: 1px solid var(--line); border-radius: .6rem; background: #fff; color: var(--ink); font: inherit; font-size: 16px; }
+#page-share-copy-again { min-height: 2.4rem; padding: .4rem .8rem; border: 1px solid var(--blue); border-radius: .6rem; background: #fff; color: var(--blue); font: inherit; font-size: 16px; font-weight: 600; cursor: pointer; }
 body.page-controls-hidden #home-btn,
 body.page-controls-hidden #page-actions {
   transform: translateY(-5rem); opacity: 0; pointer-events: none;
@@ -776,7 +783,7 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
 <body>
 <div class="app">
   <main>
-    <iframe id="frame" title="選択中のページ" allow="clipboard-write" hidden></iframe>
+    <iframe id="frame" title="選択中のページ" allow="clipboard-write; window-management; fullscreen" hidden></iframe>
     <div id="home" class="on">
       <header class="topbar">
         <div class="topbar-inner">
@@ -871,6 +878,11 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
     <label>公開範囲<select id="page-share-scope"><option value="i">社内限定</option><option value="p">IP制限なし</option></select></label>
     <label>有効日数<select id="page-share-days"><option>1</option><option>3</option><option selected>7</option><option>14</option><option>30</option></select></label>
     <button id="page-share-issue" type="button">発行してコピー</button>
+    <div id="page-share-fallback" role="alert" hidden>
+      <p class="share-fallback-note"></p>
+      <input id="page-share-url" type="text" readonly aria-label="発行した共有URL">
+      <button id="page-share-copy-again" type="button">コピー</button>
+    </div>
   </div>
   <div id="page-share-toast" role="status" hidden>
     <strong>コピーしました</strong>
@@ -911,6 +923,11 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
   // 閲覧用 Cookie が無い・切れたときは、閲覧面の関所が管理面の /pages/ へ送り返すので、経由した場合と同じ所に着く
   const CONTENT_ORIGIN = '__CONTENT_HOST__' && location.protocol === 'https:' ? 'https://__CONTENT_HOST__' : '';
   if (CONTENT_ORIGIN) {
+    /* 枠の allow に、閲覧面のホストを名指しで書く。機能名だけの allow は「枠の src 属性のホスト」にしか渡らず、この枠は
+       src を書かずに location で開く（loadFrame）ので、別ホストの閲覧面には何も渡っていなかった。渡っていないと、
+       枠の中の発表用HTML（パワポ映すマン）からはディスプレイが2枚あっても1枚に見え、「投影」が投影画面を手元の画面に開く。
+       クリップボードへの書き込みも同じ理由で断られる。ページを開く前（枠がまだ空のうち）に書き換える */
+    document.getElementById('frame').setAttribute('allow', ['clipboard-write', 'window-management', 'fullscreen'].map((f) => `${f} 'self' ${CONTENT_ORIGIN}`).join('; '));
     // 一覧を読んでいる間に、閲覧面への接続（DNS・TCP・TLS）を先に済ませておく
     const preconnect = document.createElement('link');
     preconnect.rel = 'preconnect';
@@ -2173,6 +2190,7 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
   pageShare.addEventListener('click', () => {
     pageMenu.hidden = true;
     pageSharePanel.hidden = false;
+    pageShareFallback.hidden = true;
     pageShareToast.hidden = true;
     pagePopoverDismiss.hidden = false;
     pageMore.setAttribute('aria-expanded', 'true');
@@ -2181,6 +2199,80 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
     closePagePopovers();
     if (current) hidePage(current);
   });
+  // 発行してコピーの流れは shell/mobile-page-shell.js と同じ（理由はそちらの copyText の説明）。
+  // 署名を待ってから writeText を呼ぶと、押した操作の扱いが切れてブラウザが黙って断り、
+  // 前にコピーしていた別のURLがクリップボードに残る。押した直後に ClipboardItem へ Promise のまま渡す
+  const pageShareFallback = $('page-share-fallback');
+  const pageShareUrl = $('page-share-url');
+  const pageShareCopyAgain = $('page-share-copy-again');
+  let pendingShareExpiresAt = 0;
+
+  async function copyShareText(textPromise) {
+    if (navigator.clipboard?.write && window.ClipboardItem) {
+      try {
+        await navigator.clipboard.write([new ClipboardItem({
+          'text/plain': Promise.resolve(textPromise).then((text) => new Blob([text], { type: 'text/plain' })),
+        })]);
+        return true;
+      } catch (error) {
+        console.warn('ClipboardItem でのコピーが断られました', error);
+      }
+    }
+    const text = await textPromise;
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (error) {
+      console.warn('writeText でのコピーが断られました', error);
+    }
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.cssText = 'position:fixed;top:0;left:0;opacity:0;pointer-events:none';
+    document.body.appendChild(area);
+    area.select();
+    const ok = (() => { try { return document.execCommand('copy'); } catch { return false; } })();
+    area.remove();
+    return ok;
+  }
+
+  function showShareCopied(expiresAt) {
+    const expires = new Date(expiresAt * 1000).toLocaleString('ja-JP', {
+      timeZone: L.displayTimeZone(), month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
+    });
+    pageSharePanel.hidden = true;
+    pageShareFallback.hidden = true;
+    pageMore.setAttribute('aria-expanded', 'false');
+    pageShareToast.querySelector('.toast-meta').textContent = `${expires}まで有効`;
+    pageShareToast.hidden = false;
+    pagePopoverDismiss.hidden = false;
+    clearTimeout(shareToastTimer);
+    shareToastTimer = setTimeout(closePagePopovers, 2500);
+  }
+
+  // コピーできなかったことをパネルの中で伝える。成功と見分けがつくよう赤字にし、トーストは出さない
+  function showShareCopyFailure(message, url = '') {
+    pageShareFallback.querySelector('.share-fallback-note').textContent = message;
+    pageShareUrl.value = url;
+    pageShareUrl.hidden = !url;
+    pageShareCopyAgain.hidden = !url;
+    pageShareFallback.hidden = false;
+    pageSharePanel.hidden = false;
+    pagePopoverDismiss.hidden = false;
+  }
+
+  pageShareCopyAgain.addEventListener('click', async () => {
+    const url = pageShareUrl.value;
+    if (!url) return;
+    if (await copyShareText(url)) {
+      showShareCopied(pendingShareExpiresAt);
+      return;
+    }
+    pageShareUrl.focus();
+    pageShareUrl.select();
+    showShareCopyFailure('まだコピーされていません。URLを選んだ状態にしたので、⌘C（スマホは長押し）でコピーしてください', url);
+  });
+
   pageShareIssue.addEventListener('click', async () => {
     const page = current;
     if (!page) return;
@@ -2192,27 +2284,28 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
       !confirm(`「${page.title}」をIP制限なしで${days}日間共有します。よろしいですか？`)
     ) return;
 
+    // await より前に署名を始め、同じ Promise をコピーへ渡す
+    const built = buildTimedShareUrl(page, mode, days);
+    const urlPromise = built.then((result) => result.url);
+    urlPromise.catch(() => {});
     pageShareIssue.disabled = true;
     pageShareIssue.textContent = '発行中…';
-    let generatedUrl = '';
+    pageShareFallback.hidden = true;
     try {
-      const { url, expiresAt } = await buildTimedShareUrl(page, mode, days);
-      generatedUrl = url;
-      await navigator.clipboard.writeText(url);
-      const expires = new Date(expiresAt * 1000).toLocaleString('ja-JP', {
-        timeZone: L.displayTimeZone(), month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
-      });
-      pageSharePanel.hidden = true;
-      pageMore.setAttribute('aria-expanded', 'false');
-      pageShareToast.querySelector('.toast-meta').textContent = `${expires}まで有効`;
-      pageShareToast.hidden = false;
-      pagePopoverDismiss.hidden = false;
-      clearTimeout(shareToastTimer);
-      shareToastTimer = setTimeout(closePagePopovers, 2500);
+      const copied = await copyShareText(urlPromise);
+      const { url, expiresAt } = await built;
+      pendingShareExpiresAt = expiresAt;
+      if (copied) showShareCopied(expiresAt);
+      else showShareCopyFailure('発行しましたが、まだコピーされていません。下の「コピー」を押してください', url);
     } catch (error) {
       console.error(error);
-      pageShareIssue.textContent = generatedUrl ? 'URLを表示しました' : '発行できませんでした';
-      if (generatedUrl) prompt('このURLをコピーしてください', generatedUrl);
+      const result = await built.catch(() => null);
+      if (result) {
+        pendingShareExpiresAt = result.expiresAt;
+        showShareCopyFailure('発行しましたが、まだコピーされていません。下の「コピー」を押してください', result.url);
+      } else {
+        showShareCopyFailure(error?.message || '共有URLを発行できませんでした');
+      }
     } finally {
       pageShareIssue.disabled = false;
       pageShareIssue.textContent = '発行してコピー';

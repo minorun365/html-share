@@ -13,6 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMap, isSeq, parse, parseDocument } from 'yaml';
 import { contentRoots, instanceConfig, instancePath, repoBase } from './instance.mjs';
+import { hubStreamError } from './hub-streams.mjs';
 
 const OPTIONS = ['title', 'stream', 'slug', 'share', 'until', 'keep'];
 
@@ -21,6 +22,7 @@ export function parseArgs(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--dry-run') out.dryRun = true;
+    else if (arg === '--hub') out.hub = true;
     else if (arg.startsWith('--')) {
       const key = arg.slice(2);
       if (!OPTIONS.includes(key)) throw new Error(`知らないオプションです: ${arg}`);
@@ -119,12 +121,14 @@ export function ledgerPath(file, base = repoBase(), roots = contentRoots()) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const args = parseArgs(process.argv.slice(2));
+    const hubError = hubStreamError(args.stream, args.hub);
+    if (hubError) throw new Error(hubError);
     if (instanceConfig().pageIndex === 'live') {
       // 索引が正本のインスタンスでは台帳が無い。同じ引数で、1ページだけ載せるコマンドへ渡す
       const { putPage } = await import('./pages-entry.mjs');
       const abs = path.resolve(process.env.INIT_CWD || process.cwd(), args.file);
       putPage([abs, ...OPTIONS.filter((key) => args[key] !== undefined)
-        .flatMap((key) => [`--${key}`, key === 'share' && args.share === 'true' ? 'internal' : args[key]]), ...(args.dryRun ? ['--dry-run'] : [])]);
+        .flatMap((key) => [`--${key}`, key === 'share' && args.share === 'true' ? 'internal' : args[key]]), ...(args.hub ? ['--hub'] : []), ...(args.dryRun ? ['--dry-run'] : [])]);
       process.exit(0);
     }
     const entry = { path: ledgerPath(args.file) };

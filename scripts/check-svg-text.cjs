@@ -2,7 +2,7 @@
 // SVG内の文字について ①文字どうしの重なり ②線・点・図形が文字に食い込む ③図形からのはみ出しと、四角の端までの余白 ④文字色と下地の明度差 を測る
 const p=require('puppeteer-core');
 // Mac は Google Chrome、クラウド（Linux）は Playwright 同梱の Chromium で開く
-function chromeLaunch(){const fs=require('fs');const mac='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';if(fs.existsSync(mac))return{executablePath:mac,headless:'new'};let exe=process.env.CHROME_PATH;if(!exe){try{exe=require('playwright').chromium.executablePath()}catch{}}return{executablePath:exe,headless:'new',args:['--no-sandbox']}}
+function chromeLaunch(){const fs=require('fs');let mac=null;try{mac=require('../../mac/lib/headless-chrome.cjs').headlessChrome()}catch{const g='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';if(fs.existsSync(g))mac=g}if(mac)return{executablePath:mac,headless:'new'};let exe=process.env.CHROME_PATH;if(!exe){try{exe=require('playwright').chromium.executablePath()}catch{}}return{executablePath:exe,headless:'new',args:['--no-sandbox']}}
 (async()=>{const b=await p.launch(chromeLaunch());
 // PC幅とスマホ幅の両方で測る。PC用とスマホ用の図を CSS で出し分けるページは、隠れている側の図の寸法が取れないため
 const r=[],small=[];
@@ -79,6 +79,15 @@ r.push(...await pg.evaluate(()=>{
    objs.forEach(o=>{if(ends.includes(o))return;const m=Math.min(...pts.map(p=>dist(p,o.bb)));
      if(o.text&&m<PAD)out.push(`図${fid} ${name}が${o.n}に${m===0?'重なる':'近すぎる（'+m.toFixed(1)+'px）'}`);
      if(!o.text&&m===0)out.push(`図${fid} ${name}が${o.n}を突き抜ける`)});
+  });
+  // ⑤' 線を使わず塗りつぶした三角だけで描いた矢印（図の部品の .s-arrow など）。marker-end が無いので⑤では見ない。
+  //    三角の外接矩形から、隣の四角・画像・丸の外接矩形までの隙間が GAP 未満ならくっつきすぎ
+  [...svg.querySelectorAll('path,polygon')].filter(vis).filter(el=>!el.hasAttribute('marker-end')&&getComputedStyle(el).fill!=='none').forEach(el=>{
+   const bb=el.getBBox();if(bb.width>28||bb.height>28||bb.width*bb.height===0)return;
+   const n=(el.getAttribute('d')||el.getAttribute('points')||'').match(/-?[\d.]+/g)||[];if(n.length<6||n.length>8)return; // 頂点3つ（閉じ直しの4点目まで）
+   solids.forEach(s=>{const o=s.bb;const dx=Math.max(o.x-(bb.x+bb.width),bb.x-(o.x+o.width),0),dy=Math.max(o.y-(bb.y+bb.height),bb.y-(o.y+o.height),0);
+     if(dx===0&&dy===0)return;const d=Math.hypot(dx,dy);
+     if(d<GAP)out.push(`図${fid} 三角の矢印(${Math.round(bb.x)},${Math.round(bb.y)})が${s.tag}に近すぎる（${d.toFixed(1)}px）`)});
   });
   }
  });return out}));

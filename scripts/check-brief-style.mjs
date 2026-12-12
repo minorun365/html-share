@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
@@ -689,8 +689,8 @@ function styleWarnings(html) {
   const coined = text.match(/[一-龠ぁ-んァ-ヶ]{1,6}の係|本番への?配置|未配置|配置(後|直後|待ち|しました|します|する)/g);
   if (coined) warnings.push(`IT用語を言い換えた呼び名が${coined.length}件（例:「${coined[0]}」）。「デプロイ」「取り込みの Lambda」のように、定着したカタカナ語・部品名で書く（writing-guide）`);
   // 漢語が自然な語を和語の名詞にした言い回し（「確かめが要る」「確かめを通す」。writing-guide 最頻出13）
-  const wago = text.match(/確かめ(?:が|を|の|は|も|に|済み|待ち|中)(?![らりるれろ])/g);
-  if (wago) warnings.push(`漢語を和語へ言い換えた語が${wago.length}件（例:「${wago[0]}」）。ふだん漢語で言う語は「確認」のように漢語で書く（writing-guide 最頻出13）`);
+  const wago = text.match(/(?:確かめ|調べ|書き留め|書き戻し)(?![らりるれろたてまなずよさせ物ご直])|試し(?=が|を|の|は|も|済み|中)/g);
+  if (wago) warnings.push(`漢語を和語へ言い換えた語が${wago.length}件（例:「${wago[0]}」）。ふだん漢語で言う語は「確認」「調査」のように漢語で書く（writing-guide 最頻出13）`);
   const banned = text.match(
     /効[くきい]|効か|—|──|手が止ま|だったりします|合図です|届かない|地続き|一撃で|仕込[みむ]|拾ってくれ|たちが悪い|下ごしらえ|腑に落ち|泣きどころ|方向感|驚くほど|一気に|劇的に|目に見えて|構いません|構わない/g,
   );
@@ -1050,6 +1050,74 @@ export function localPathErrors(html) {
   return errors;
 }
 
+/** コピーボタンの名前を Spotlight に投げて、パス欄の物が1件だけ当たるか（Mac の CLI 検査だけで見る。build では呼ばない）。
+ *  本人はボタンでコピーした名前を ⌘Space に貼って Enter で開くので、0件・複数件・別の物が当たると Finder が開かない。
+ *  よくある外れ方は、シンボリックリンク（Spotlight は名前で拾わない）、.noindex の中、scripts のようなありふれた名前 */
+/** Finder エイリアス（中身が bookmark データ）なら指し先の絶対パスを返す。エイリアスでなければ null */
+function aliasTarget(file) {
+  try {
+    const head = Buffer.alloc(16);
+    const fd = openSync(file, 'r');
+    try { readSync(fd, head, 0, 16, 0); } finally { closeSync(fd); }
+    if (head.toString('latin1', 0, 4) !== 'book' || head.toString('latin1', 8, 12) !== 'mark') return null;
+    const js = "ObjC.import('Foundation');function run(a){const r=$.NSURL.URLByResolvingAliasFileAtURLOptionsError($.NSURL.fileURLWithPath(a[0]),0,null);return r.isNil()?'':ObjC.unwrap(r.path)}";
+    const out = execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', js, file], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 15000 }).trim();
+    return out ? out.normalize('NFC') : null;
+  } catch { return null; }
+}
+
+export function spotlightErrors(html, { mdfind = '/usr/bin/mdfind' } = {}) {
+  if (process.platform !== 'darwin' || !existsSync(mdfind)) return [];
+  const body = (html.split(/<body[^>]*>/i)[1] ?? html).replace(/<!--[\s\S]*?-->/g, '').replace(/<(style|script|pre)\b[\s\S]*?<\/\1>/gi, '');
+  const errors = [];
+  const fix = 'kb-html-briefing references/local-file-link.md「名前の選び方」';
+  for (const block of body.matchAll(/<div class="localpath">([\s\S]*?)<\/div>\s*(?:<p class="lp-hint">[\s\S]*?<\/p>\s*)?<\/div>/g)) {
+    const code = block[1].match(/<code>([\s\S]*?)<\/code>/);
+    const copy = block[1].match(/\sdata-copy="([^"]+)"/);
+    if (!code || !copy) continue;
+    const shown = code[1].replace(/<[^>]+>/g, '').trim().replace(/&amp;/g, '&');
+    const name = copy[1].replace(/&amp;/g, '&');
+    if (shown.includes('…')) continue; // 部品の書き方の見本（~/…/フォルダ名）
+    const full = shown.replace(/^~(?=\/)/, homedir()).replace(/\/+$/, '').normalize('NFC');
+    let hits;
+    try {
+      // kMDItemFSName == 'ありのままの名前' は、登録済みでも0件を返す名前がある（年月と空白を含むフォルダ名で実測）。
+      // ⌘Space と同じ名前の検索（-name）で引いてから、名前がちょうど一致する物だけを数える
+      // 逆に -name は「….md」のような名前で、登録済みでも0件を返すことがある（実測）。両方で引いて合わせる
+      const want = name.normalize('NFC');
+      const run = (args) => execFileSync(mdfind, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 15000, maxBuffer: 64 * 1024 * 1024 });
+      const byName = run(['-name', name]);
+      const byFsName = run([`kMDItemFSName == "${name.replace(/(["\\*])/g, '\\$1')}"`]);
+      const all = [...new Set(`${byName}\n${byFsName}`.split('\n').filter(Boolean).map((h) => h.normalize('NFC')))];
+      const exact = all.filter((h) => path.basename(h) === want);
+      // 拡張子を省いた名前でも ⌘Space は同じファイルを出す。ちょうど一致する物が無いときだけ、拡張子を除いて比べる
+      hits = exact.length ? exact : all.filter((h) => path.basename(h, path.extname(h)) === want);
+    } catch { continue; }
+    let isLink = false;
+    try { isLink = lstatSync(full).isSymbolicLink(); } catch { /* 無い */ }
+    // Spotlight は濁点・半濁点を分解した形（NFD）で返すことがあるので、比べる前に NFC へそろえる
+    const real = (f) => { try { return realpathSync(f).normalize('NFC'); } catch { return f.normalize('NFC'); } };
+    // 1件だけ当たり、それがパス欄の物かその親フォルダなら開ける（親を開けばパス欄の物はその中にある）。
+    // パス欄が ~ や / で始まらない書き方なら、1件に絞れているかだけを見る
+    const absolute = full.startsWith('/');
+    // 当たった1件が Finder エイリアスなら、その指し先で比べる（~/Documents に置いたエイリアスで .noindex や見えない場所を開く形）
+    const opens = (t) => t === full || real(t) === real(full) || `${full}/`.startsWith(`${t}/`) || `${real(full)}/`.startsWith(`${real(t)}/`);
+    if (hits.length === 1 && (!absolute || opens(hits[0]) || opens(aliasTarget(hits[0]) ?? hits[0]))) continue;
+    let why;
+    if (hits.length === 0) {
+      why = isLink ? 'パス欄の物がシンボリックリンクで、Spotlight は名前で拾いません。Finder エイリアスに作り直す（osascript -l JavaScript <エンジン>/scripts/make-alias.js <指し先> <エイリアス>）'
+        : /\.noindex(\/|$)/.test(real(full)) ? '.noindex の中なので Spotlight に出ません。~/Documents に Finder エイリアスを作り、その名前を渡す'
+          : existsSync(full) ? 'Spotlight の登録待ちか対象外の場所です。mdimport で登録するか、置き場を見直す' : 'パス欄の物がありません';
+    } else if (hits.length > 1) {
+      why = `${hits.length}件当たります。Spotlight で1件に絞れる名前（親フォルダの固有の名前など）に変える`;
+    } else {
+      why = `別の物（${hits[0]}）が当たります。パス欄と同じ物が1件だけ当たる名前に変える`;
+    }
+    errors.push(`コピーボタンの「${name}」を Spotlight で引くと Finder で開けません: ${why}（${fix}）`);
+  }
+  return errors;
+}
+
 /** カードの題を h4 以外（h3・h2・p の太字など）で書いていないか。
  *  既定の CSS がカードの題に当てるのは .card>h4 だけで、h3 を入れると本文の小見出しの形（左の色線つき）で出て、
  *  いつものカードの見た目から外れる */
@@ -1080,7 +1148,9 @@ function main() {
   let failed = false;
   for (const file of files) {
     const html = readFileSync(file, 'utf8');
-    const { errors, warnings } = briefIssues(html, file);
+    const issues = briefIssues(html, file);
+    const errors = [...issues.errors, ...spotlightErrors(html)];
+    const { warnings } = issues;
     if (errors.length === 0) {
       console.log(`OK ${file}`);
     } else {

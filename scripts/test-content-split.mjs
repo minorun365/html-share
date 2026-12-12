@@ -365,4 +365,12 @@ console.log('✅ 印（@split-drop）の範囲');
   const shell = readFileSync(path.join(ROOT, 'shell', 'index.html'), 'utf8');
   assert(/<iframe id="frame"[^>]*\ballow="[^"]*clipboard-write/.test(shell), '一覧の枠に allow="clipboard-write" が無い');
   console.log('✅ 一覧の枠が、閲覧面のページにクリップボードへの書き込みを許している');
+  // 発表用HTML（パワポ映すマン）の「投影」は、枠にこの2つの許可が無いと、ディスプレイが2枚あっても枠の中からは1枚に見え、
+  // 投影画面を手元の画面に開いてしまう（閲覧面を別ホストに分けたあとに起きた）
+  for (const f of ['window-management', 'fullscreen']) {
+    assert(new RegExp(`<iframe id="frame"[^>]*\\ballow="[^"]*\\b${f}\\b`).test(shell), `一覧の枠に allow="${f}" が無い`);
+  }
+  // 機能名だけの allow は、src を書かずに location で開くこの枠では別ホストの閲覧面に渡らない。閲覧面のホストを名指しで書いていること
+  assert(/getElementById\('frame'\)\.setAttribute\('allow',[^\n]*'clipboard-write', 'window-management', 'fullscreen'[^\n]*\$\{CONTENT_ORIGIN\}/.test(shell), '一覧の枠の allow に、閲覧面のホスト（CONTENT_ORIGIN）を名指しで書いていない');
+  console.log('✅ 一覧の枠が、閲覧面のページに別ディスプレイへの配置と全画面を許している');
 }

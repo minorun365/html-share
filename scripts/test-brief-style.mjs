@@ -238,6 +238,25 @@ console.log('test-brief-style: 箱だけの図と図の部品 OK');
   assert.deepEqual(localPathErrors('<body><pre>cd ~/git/foo</pre></body>'), []);
 }
 
+// コピーボタンの名前を Spotlight で引いて、パス欄の物（かその親）が1件だけ当たるか。mdfind は偽物に差し替えて試す
+if (process.platform === 'darwin') {
+  const { spotlightErrors } = await import('./check-brief-style.mjs');
+  const { chmodSync, mkdirSync, symlinkSync } = await import('node:fs');
+  const dir = mkdtempSync(path.join(tmpdir(), 'spotlight-'));
+  mkdirSync(path.join(dir, 'proj', 'scripts'), { recursive: true });
+  symlinkSync(path.join(dir, 'proj'), path.join(dir, 'link'));
+  const fake = path.join(dir, 'mdfind');
+  // -name scripts → 2件、-name proj → 1件（proj）、それ以外 → 0件（シンボリックリンクは Spotlight に出ない）
+  writeFileSync(fake, `#!/bin/sh\ncase "$2" in scripts) echo "${dir}/proj/scripts"; echo "/x/scripts";; proj) echo "${dir}/proj";; esac\n`);
+  chmodSync(fake, 0o755);
+  const part = (shown, name) => `<body><div class="localpath"><div class="lp-field"><code>${shown}</code><button type="button" data-copy="${name}">x</button></div><p class="lp-hint">x</p></div></body>`;
+  assert.match(spotlightErrors(part(`${dir}/proj/scripts`, 'scripts'), { mdfind: fake })[0], /2件当たります/);
+  assert.match(spotlightErrors(part(`${dir}/link`, 'link'), { mdfind: fake })[0], /シンボリックリンク/);
+  assert.deepEqual(spotlightErrors(part(`${dir}/proj`, 'proj'), { mdfind: fake }), []);
+  assert.deepEqual(spotlightErrors(part(`${dir}/proj/scripts`, 'proj'), { mdfind: fake }), [], '親フォルダの名前は通す');
+  console.log('test-brief-style: コピーボタンの Spotlight 照合 OK');
+}
+
 // 雛形の見本（中身が「…」の SVG）を貼った図は止め、図形のある図は通す
 assert.equal(emptyFigureErrors('<body><figure class="fig"><svg class="fig-wide" viewBox="0 0 860 …">…</svg></figure></body>').length, 1);
 assert.deepEqual(emptyFigureErrors('<body><svg class="brief-defs"><defs></defs></svg><figure><svg viewBox="0 0 10 10"><rect width="5" height="5"/></svg></figure></body>'), []);

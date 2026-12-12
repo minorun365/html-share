@@ -379,10 +379,12 @@ async function screenshots(abs) {
     '/opt/homebrew/lib/node_modules/@marp-team/marp-cli/node_modules',
     path.join(homedir(), '.npm-global/lib/node_modules/@marp-team/marp-cli/node_modules'),
   ];
-  const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  // 検査専用の chrome-headless-shell。その部品が無い環境（公開版の clone など）では Google Chrome を使う
+  const chrome = (() => { try { return createRequire(import.meta.url)('../../mac/lib/headless-chrome.cjs').headlessChrome(); } catch { return null; } })()
+    || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
   const root = roots.find((r) => existsSync(path.join(r, 'puppeteer-core')));
   if (!root) throw new Error('puppeteer-core が見つかりません（marp-cli に同梱のものを使います）');
-  if (!existsSync(chrome)) throw new Error('Google Chrome が見つかりません');
+  if (!chrome || !existsSync(chrome)) throw new Error('検査用の Chrome が見つかりません（headless-chrome --install で入れられます）');
   const puppeteer = createRequire(path.join(root, 'x.js'))('puppeteer-core');
   const dir = path.join(tmpdir(), 'brief-check', path.basename(abs, '.html'));
   mkdirSync(dir, { recursive: true });
