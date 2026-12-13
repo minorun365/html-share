@@ -22,7 +22,7 @@ export MY_BRIEFS_HOME="$PWD" MY_BRIEFS_ENGINE="$ENGINE_DIR"
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 eval "$(node "$ENGINE_DIR/scripts/instance.mjs" --shell)"
 
-# 帯域節約モードの判定。フラグファイルの読み方は dotfiles/bin/lowband の is_active と同じ
+# 帯域節約モードの判定。フラグファイル（~/.claude/state/lowband）の期限を読む
 # （期限切れのフラグは無効扱い。掃除は lowband コマンド側に任せる）。
 # lowband 本体を呼ばずファイルを直接見るのは、launchd や CI から PATH 無しで起動されても
 # 判定を狂わせないため。

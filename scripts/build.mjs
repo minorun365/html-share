@@ -298,7 +298,7 @@ function extractTitle(html, fallback) {
 /**
  * ファイルの更新日時。
  *
- * 会社MacのCortex XDR対策として、NodeからgitなどのCLIを子プロセス起動しない。
+ * 振る舞い検知（EDR）に止められないよう、NodeからgitなどのCLIを子プロセス起動しない。
  * ビルドはファイル収集だけで完結させ、外部コマンドは標準Shell側で明示的に実行する。
  */
 function lastModified(absPath) {

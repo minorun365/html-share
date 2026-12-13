@@ -11,7 +11,7 @@
 // 材料のディレクトリには、publish-sync.sh が S3 から取った次のファイルを置く（無いものは飛ばす）。
 //   manifest.json / me/manifest.json … S3 のいまの一覧
 //   keys.txt                         … S3 のオブジェクトキーの一覧（空白・改行区切り）
-// 会社 Mac の EDR 対策で、Node から aws などの CLI を子プロセス起動しない。S3 との通信はシェル側が持つ。
+// 振る舞い検知（EDR）に止められないよう、Node から aws などの CLI を子プロセス起動しない。S3 との通信はシェル側が持つ。
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { writeManifestViews } from './manifest-views.mjs';

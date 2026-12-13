@@ -6,12 +6,12 @@
 //   node scripts/tidy.mjs seen                                  いまの全ページを「見た」に進める
 //   node scripts/tidy.mjs render                                固定ページ tidy/tidy-latest.html を組む
 //
-// 判定はモデル（夜間ルーチン dotfiles/bin/kyoyukun-tidy-routine）が書くが、台帳へ書くのはこのスクリプトだけ。
+// 判定はモデル（夜間ルーチン）が書くが、台帳へ書くのはこのスクリプトだけ。
 // 書いてよいのは次の3つに限り、それ以外はすべて「提案」として固定ページへ載せるだけにする。
 //   assign  … テーマが未定義のページへ既存のテーマを付ける（明示済みの正しい stream は上書きしない）
 //   relabel … テーマの label / chip の言い換え（キーは変えない。押しピンはキーに付くので影響しない）
 //   dues    … その日に足されたページのテーマに限り、そのページ本文に曜日つきで書かれた未来の日付だけを足す
-//             （「期限はページが足されたときにだけ進める」2026-09-29 本人指示の範囲）
+//             （期限はページが足されたときにだけ進める）
 // キーの統合・削除・改名、新しいテーマ、期日の過ぎたテーマを閉じる、は押しピンや本人の判断に響くので書かない。
 //
 // 「新しいページ」は tidy/state.json の seen（前回までに見たパス）との差分で決める。本人の操作では変わらない。
@@ -367,7 +367,7 @@ ${BRIEF_DEFS}
       ${applied.slice(-40).reverse().map((a) => `<tr><td>${type(a)}</td><td>${day(a.date)} ${what(a)}</td></tr>`).join('\n      ')}
     </tbody></table></div>` : ''}
   </section>
-  <footer><p>仕組み：共有くんのエンジン scripts/tidy.mjs と dotfiles/bin/kyoyukun-tidy-routine<br>記録の置き場：インスタンスの tidy/runs/</p></footer>
+  <footer><p>仕組み：共有くんのエンジン scripts/tidy.mjs と夜間ルーチン<br>記録の置き場：インスタンスの tidy/runs/</p></footer>
 </div>
 <script>
 (() => {

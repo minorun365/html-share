@@ -376,18 +376,18 @@ const requestResponse = await handler(event('POST', '/api/reviews', {
   body: {
     // 宛先を偽装しても無視され、inbox へ固定されることを確かめる
     sessionId: 'session-1',
-    question: 'デブサミの提出物、期限いつだったか調べておいて\n急ぎではない',
+    question: '町内会の回覧板、締め切りいつだったか調べておいて\n急ぎではない',
     // 起点プロジェクトのヒント。呼び名のまま保存し、パスの解決は取り込む側で行う
-    target: 'クロード本',
+    target: '家計簿',
   },
 }));
 assert(requestResponse.statusCode === 201, 'スマホから依頼を起票できません');
 const request = JSON.parse(requestResponse.body).item;
 assert(request.source === 'owner', '依頼のsourceがownerになっていません');
 assert(request.sessionId === 'inbox', '依頼の宛先がinboxへ固定されていません');
-assert(request.target === 'クロード本', `依頼のプロジェクト名ヒントを保存できていません: ${request.target}`);
+assert(request.target === '家計簿', `依頼のプロジェクト名ヒントを保存できていません: ${request.target}`);
 assert(
-  request.title === 'デブサミの提出物、期限いつだったか調べておいて',
+  request.title === '町内会の回覧板、締め切りいつだったか調べておいて',
   `本文の1行目から見出しを作れていません: ${request.title}`,
 );
 assert(!('deviceId' in request), '依頼の端末IDがAPIレスポンスへ漏れています');
@@ -442,7 +442,7 @@ assert(!JSON.parse(noTargetResponse.body).item.target, 'プロジェクト名な
 // Claudeが送る確認カードは向きが逆なので、プロジェクト名ヒントは持たせない
 const claudeCardTarget = JSON.parse((await handler(event('POST', '/api/reviews', {
   token: deviceToken,
-  body: { sessionId: 'session-1', title: '確認', question: 'プロジェクト名は無視されるか', target: 'クロード本' },
+  body: { sessionId: 'session-1', title: '確認', question: 'プロジェクト名は無視されるか', target: '家計簿' },
 }))).body).item.target;
 assert(!claudeCardTarget, 'Claude側のカードにプロジェクト名ヒントが入っています');
 

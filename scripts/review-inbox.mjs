@@ -228,7 +228,7 @@ async function inbox() {
     .sort((a, b) => String(a.respondedAt).localeCompare(String(b.respondedAt)))
     .map(({ id, title, question, memberGroup, respondedAt }) => ({ id, title, question, memberGroup, respondedAt }));
   // 期限切れの共有URLへの再閲覧リクエストに、本人が承認かコメントで答えたもの。
-  // sessionId が routine- でないので上の routineAnswered には入らず、ここで拾わないと誰も読まない（2026-11-27 指摘）。
+  // sessionId が routine- でないので上の routineAnswered には入らず、ここで拾わないと誰も読まない。
   // 承認は「配ったURLのまま延ばす」。コメントは文面どおりに扱う（延長の依頼か、新しいURLで渡すか）
   const reshareRequests = (result.items ?? [])
     .filter((item) => item.source === 'reshare-request' && item.status === 'answered')
