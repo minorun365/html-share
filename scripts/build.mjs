@@ -674,6 +674,11 @@ if (/<\/(script|body)/i.test(FIG_ZOOM_JS)) throw new Error('shell/fig-zoom.js �
 // ローカルの置き場の「フォルダ名をコピー」ボタンの処理。data-copy のあるページにだけ埋め込む（shell/copy-name.js の冒頭）
 const COPY_NAME_JS = readFileSync(path.join(ENGINE, 'shell', 'copy-name.js'), 'utf8').trim();
 if (/<\/(script|body)/i.test(COPY_NAME_JS)) throw new Error('shell/copy-name.js に script・body の閉じタグを書くと埋め込みが壊れます');
+// 期限付き共有URLで開いたときの「いつまで見られるか」の1行。共有URLのときだけ動く（shell/share-expiry.js の冒頭）。
+// ページへ埋め込まず、全ページが固定URLで読む /mobile-status.js の末尾へつないで配る。
+// 索引が正本のインスタンスはページを1枚ずつ載せるので、埋め込みでは配った後のページへ届かないため
+const SHARE_EXPIRY_JS = readFileSync(path.join(ENGINE, 'shell', 'share-expiry.js'), 'utf8').trim();
+if (/<\/(script|body)/i.test(SHARE_EXPIRY_JS)) throw new Error('shell/share-expiry.js に script・body の閉じタグを書くと埋め込みが壊れます');
 
 /** すべての配信経路にSafari上端制御と、スマホ用の表・カレンダーの畳み込みを追加する。
  *
@@ -1342,7 +1347,8 @@ writeOutput(path.join(SITE, 'mobile-page-shell.js'), readShell('mobile-page-shel
 copyOutput(ogCardSource('og-card.jpg'), path.join(SITE, 'og', 'card.jpg'));
 copyOutput(ogCardSource('og-card-internal.jpg'), path.join(SITE, 'og', 'internal.jpg'));
 writeOutput(path.join(SITE, 'robots.txt'), ROBOTS_TXT);
-copyOutput(path.join(ENGINE, 'shell', 'mobile-status.js'), path.join(SITE, 'mobile-status.js'));
+writeOutput(path.join(SITE, 'mobile-status.js'),
+  `${readFileSync(path.join(ENGINE, 'shell', 'mobile-status.js'), 'utf8').trimEnd()}\n\n${SHARE_EXPIRY_JS}\n`);
 copyOutput(path.join(ENGINE, 'shell', 'mobile-tables.js'), path.join(SITE, 'mobile-tables.js'));
 copyOutput(path.join(ENGINE, 'shell', 'mobile-calendar.js'), path.join(SITE, 'mobile-calendar.js'));
 copyOutput(path.join(ENGINE, 'shell', 'pull-to-refresh.js'), path.join(SITE, 'pull-to-refresh.js'));

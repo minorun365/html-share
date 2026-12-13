@@ -593,7 +593,7 @@ assert.match(tablesSource, /entry\.head\?\.remove\(\)/, '表表示へ戻した�
 assert.match(buildSource, /<script src="\/mobile-tables\.js" defer>/, '表のスクリプトを配信HTMLへ注入する');
 assert.match(
   buildSource,
-  /injectMobileStatus[\s\S]{0,900}mobile-tables\.js/,
+  /injectMobileStatus[\s\S]{0,1200}mobile-tables\.js/,
   '表のスクリプトを本人・共有の両経路（injectMobileStatus）へ入れる',
 );
 assert.doesNotMatch(

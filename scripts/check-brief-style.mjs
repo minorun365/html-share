@@ -1130,9 +1130,18 @@ export function cardHeadingErrors(html) {
   return bad.length ? [...out, `カードの題が h4 以外で${bad.length}件（例:「${bad[0][2].replace(/<[^>]+>/g, '').trim().slice(0, 20)}」が <${bad[0][1]}>）。<div class="card"><h4>題</h4><div class="card-body">…</div></div> の形にする`] : out;
 }
 
+/** 図が url(#id) で参照する定義（グラデ・影）がページに無いか。
+ *  定義が無いと塗りが空になり、濃い面に置いた白い文字が背景に溶けて読めなくなる */
+export function missingRefErrors(html) {
+  const ids = new Set([...html.matchAll(/\bid=["']([^"']+)["']/g)].map((m) => m[1]));
+  const body = (html.split(/<body[^>]*>/i)[1] ?? '');
+  const refs = [...new Set([...body.matchAll(/url\(#([\w-]+)\)/g)].map((m) => m[1]))].filter((r) => !ids.has(r));
+  return refs.length ? [`図が参照する定義がページに無い: ${refs.map((r) => '#' + r).join('、')}。塗りが空になり文字が消える。fill="url(#…)" を直書きせず class="s-deep" などの部品で塗り、定義 <svg class="brief-defs"> は雛形（npm run new:page）から入れる`] : [];
+}
+
 export function briefIssues(html, file) {
   return {
-    errors: [...checkBriefStyle(html, file), ...figureErrors(html), ...emptyFigureErrors(html), ...narrowFigureErrors(html), ...contextErrors(html, path.resolve(file)), ...originalMessageErrors(html), ...nowrapCellErrors(html),...caseHeaderErrors(html, path.resolve(file)), ...missingImages(html, file), ...externalImageErrors(html), ...imageAspectErrors(html), ...coinedTermErrors(html), ...localPathErrors(html), ...cardHeadingErrors(html)],
+    errors: [...checkBriefStyle(html, file), ...figureErrors(html), ...emptyFigureErrors(html), ...narrowFigureErrors(html), ...contextErrors(html, path.resolve(file)), ...originalMessageErrors(html), ...nowrapCellErrors(html),...caseHeaderErrors(html, path.resolve(file)), ...missingImages(html, file), ...externalImageErrors(html), ...imageAspectErrors(html), ...coinedTermErrors(html), ...localPathErrors(html), ...cardHeadingErrors(html), ...missingRefErrors(html)],
     warnings: styleWarnings(html),
   };
 }
