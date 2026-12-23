@@ -1,0 +1,7 @@
+# 末尾に / を付けない（作業ツリーではリンクで置くので、フォルダ限定の指定だと未追跡に出る）
+node_modules
+cdk.out/
+dist/
+.share-salt
+undefined-*.png
+.signing-key
