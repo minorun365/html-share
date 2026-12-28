@@ -37,7 +37,7 @@ const PUPPETEER_CANDIDATES = [
   '/usr/local/lib/node_modules/@marp-team/marp-cli/node_modules/puppeteer-core',
 ];
 
-/** 版下の実寸。build.mjs の OG_IMAGE_SIZE と必ず同じ値にする。 */
+/** エンジン既定の版下の実寸。タグに書く寸法は build.mjs が画像から読む。 */
 export const CARD_SIZE = 600;
 const JPEG_QUALITY = 90;
 

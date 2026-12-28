@@ -84,6 +84,11 @@ export function instanceConfig() {
     memoDir: file.memoDir ?? null,
     // 新しい玄関（試し版）を /next/ に出すか。外して publish すれば画面ごと消える
     nextDoor: file.nextDoor === true,
+    // アプリ管理（/apps/）を出すか。画面・一覧の「⋯」の項目・AWS の状態を集める Lambda がこれで決まる
+    appsDashboard: file.appsDashboard === true,
+    // 画面の版。'next' は shell/ の新しい画面、書かなければ shell/stable/ に控えた今までの画面。
+    // 片方のインスタンスで先に使ってから広げるための切り替え（README「画面の版」）
+    shellVersion: file.shellVersion === 'next' ? 'next' : 'stable',
     // 配る写しで、既定スタイルシートの埋め込みを /brief.css への参照へ置き換えるか
     linkPageStyle: file.linkPageStyle === true,
     // ページの索引（DynamoDB）。'shadow' は台帳の写しとして並べて動かす、'live' は索引が正本
@@ -218,6 +223,18 @@ export function siteTheme() {
   return name;
 }
 
+/** 画面のファイルの場所。新しい版を使わないインスタンスは、shell/stable/ に控えがある物だけそちらを読む */
+export function shellFile(name) {
+  const stable = enginePath('shell', 'stable', name);
+  return instanceConfig().shellVersion !== 'next' && existsSync(stable) ? stable : enginePath('shell', name);
+}
+
+/** 一覧を開いたときに、保存した画面を先に出してよいか。アカウントが2つのインスタンスは、どちらの一覧かを関所が決めるので使わない */
+export function instantShell() {
+  const { shellVersion, context } = instanceConfig();
+  return shellVersion === 'next' && !context.personalEmail && !Object.keys(context.guests ?? {}).length;
+}
+
 export function iconsDir() {
   return resolveConfigPath(instanceConfig().iconsDir);
 }
@@ -258,8 +275,22 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
  * インスタンスに .signing-key があればそれ、無ければ .share-salt（鍵を替えていないインスタンスは今までどおり1本）。
  * .share-salt は、公開ページのURLの末尾やプレビュー画像の名前も決めているので、値を替えると配ったURLが変わる。
  * 署名鍵だけを替えたいときは .signing-key を作り、instance.json の legacyShareKeyUntil に
- * 「替える前の鍵で署名した共有URLを通す期限（unix秒。替えた時刻＋30日＋1時間）」を書く（README「署名鍵を替える」）
+ * 「替える前の鍵で署名した共有URLを通す期限（unix秒。替えた時刻＋90日＋1時間）」を書く（README「署名鍵を替える」）
  */
+export function readSessionKey(base = INSTANCE_DIR) {
+  // 本人のログインと閲覧面への受け渡しだけに使う鍵。cdk.json の context.ownerSessionParameterName を書いたインスタンスが
+  // .session-key に持つ（SSM の同じ名前のパラメータと同じ値）。無ければ共有URLの署名鍵と共用（今までどおり）
+  const file = path.join(base, '.session-key');
+  if (existsSync(file)) return readFileSync(file, 'utf8').trim();
+  return readSigningKey(base);
+}
+
+/** 本人のログインの鍵を置いた SSM のパラメータ名 */
+export function sessionParameterName() {
+  const { context } = instanceConfig();
+  return context.ownerSessionParameterName ?? context.sessionSigningParameterName ?? null;
+}
+
 export function readSigningKey(base = INSTANCE_DIR) {
   for (const name of ['.signing-key', '.share-salt']) {
     const file = path.join(base, name);

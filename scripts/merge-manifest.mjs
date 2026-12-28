@@ -14,6 +14,7 @@
 // 振る舞い検知（EDR）に止められないよう、Node から aws などの CLI を子プロセス起動しない。S3 との通信はシェル側が持つ。
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { instanceConfig } from './instance.mjs';
 import { writeManifestViews } from './manifest-views.mjs';
 
 const [siteDir, remoteDir] = process.argv.slice(2);
@@ -82,4 +83,4 @@ for (const rel of ['manifest.json', path.join('me', 'manifest.json')]) {
 }
 if (total > 0) console.log(`📋 一覧の受け継ぎ: 計 ${total} 件`);
 // 画面が読む list.json・archive.json も、足し戻した後の一覧から作り直す
-if (total > 0) writeManifestViews(siteDir);
+if (total > 0) writeManifestViews(siteDir, undefined, { compact: instanceConfig().shellVersion === 'next' });

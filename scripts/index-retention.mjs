@@ -46,7 +46,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(im
         if (item?.stream && !item.done) shelfStreams.add(item.stream);
       }
     } catch { /* 棚が無くても判定はできる */ }
-    ctx = { today, starred: new Set(state.starredSources ?? []), shelfStreams, lastOpened: state.lastOpened ?? {} };
+    ctx = { today, starred: new Set(state.starredSources ?? []), shelfStreams, lastOpened: state.lastOpened ?? {}, signedUntil: state.signedUntil ?? {} };
   }
   const todo = plan(index.pages, { today, ctx });
   console.log(`⏹️  期限を過ぎた共有 ${todo.expire.length} 件／🗄️  保管庫へ移すページ ${todo.archive.length} 件`);

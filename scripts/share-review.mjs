@@ -120,7 +120,7 @@ ${css}
   <section id="s3">
     <span class="eyebrow">03</span>
     <h2>期限付きURLのアクセス</h2>
-    <p class="lead">直近14日に開かれた期限付きURL。期限は最長30日で自動で切れる。期限前に止めるなら revoke する。</p>
+    <p class="lead">直近14日に開かれた期限付きURL。期限は最長90日で自動で切れる。期限前に止めるなら revoke する。</p>
     ${timed.length ? `<div class="grid">${timed.map((t) => `
       <div class="card"><h4>${esc(titles.get(t.slug) ?? t.slug)}</h4><div class="card-body">
         <p>${t.mode}／直近14日 ${t.recent}回（最終 ${day(t.last.slice(0, 10))}）</p>

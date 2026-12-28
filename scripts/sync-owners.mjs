@@ -15,6 +15,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { awsProfile, INSTANCE_DIR, stackOutputs } from './instance.mjs';
 import { waitForMeOwners } from './wait-owner-edge.mjs';
+import { liveForwardEntries, readForwards } from './share-forward.mjs';
 
 const ROOT = INSTANCE_DIR;
 const PROFILE = awsProfile();
@@ -54,6 +55,8 @@ const wanted = new Map([
   ...(ownersJson.revoked ?? []).map((slug) => [`rv:${slug}`, '1']),
   // 期限切れの共有URLを延ばした分（関所が ex:<範囲>:<元の期限>:<slug> を見て通す）
   ...(ownersJson.extended ?? []),
+  // 別の共有くんへ移したページの配布済みURLの転送先（関所が fw:<範囲>:<元の期限>:<slug> を見て送る）
+  ...liveForwardEntries(readForwards(ROOT)),
 ]);
 
 // 前回この Mac から送り終えた表の写し。KeyValueStore の API は1回ごとに課金され（1,000回で $1）、

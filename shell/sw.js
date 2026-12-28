@@ -38,6 +38,9 @@ const SHELL_URLS = [
 ];
 // 閲覧面に一覧とメモは無い（下の syncOffline が ON_CONTENT のとき外す）
 const ADMIN_ONLY_SHELL_URLS = ['/', '/memo/index.html'];
+const HEAVY_BYTES = 8 * 1024 * 1024; // 画像などの合計がこれを超えるページは、スターを付けた物だけ保存する
+const HEAVY_MARK = '#heavy';
+const SYNC_INTERVAL_MS = 10 * 60 * 1000; // 閲覧面で、ページを開くたびに一覧と表示設定を取り直さない
 const PAGE_CONCURRENCY = 3;    // 同時に取るページ数
 const ASSET_CONCURRENCY = 4;   // 1ページの中で同時に取る画像などの数
 const SYNC_BUDGET_MS = 4 * 60 * 1000; // これを超えたら一旦やめる（ブラウザが SW を止める前に切り上げる。続きは次回）
@@ -63,6 +66,9 @@ const PAGE_BASE = ON_CONTENT ? '/' : '/pages/';
 const PAGE_KEY = ON_CONTENT ? /^\/([^/]+)\// : /^\/pages\/([^/]+)\//;
 // 表示設定（スター・削除済み）は管理面の API にある。閲覧面からは別オリジンとして、ログインの Cookie を付けて読む
 const PREFERENCES_BASE = ON_CONTENT ? ADMIN_ORIGIN : '';
+// 保存した画面を先に返し、裏で新しい物へ替えるか（build.mjs の swSource が差し込む。アカウントが1つのインスタンスだけ）
+const INSTANT_SHELL = '__INSTANT_SHELL__' === 'on';
+const INSTANT_FILES = ['/page-list.js', '/mobile-page-shell.js', '/mobile-status.js', '/mobile-tables.js', '/mobile-calendar.js', '/pull-to-refresh.js', '/brief.css'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -109,7 +115,7 @@ async function dropAdminPageCopies() {
 function cacheKey(url) {
   const u = new URL(url);
   if (u.pathname.endsWith('/')) u.pathname += 'index.html';
-  if (u.pathname === '/index.html' || u.pathname === '/review/index.html' || u.pathname === '/memo/index.html') u.search = '';
+  if (u.pathname === '/index.html' || u.pathname === '/review/index.html' || u.pathname === '/memo/index.html' || u.pathname === '/apps/index.html') u.search = '';
   u.hash = '';
   return u.href;
 }
@@ -130,6 +136,7 @@ function isCacheable(response) {
 
 let syncRunning = null;   // 走行中の同期。二重に走らせず、重なった要求は「もう1周」にまとめる
 let syncAgain = false;
+let lastSyncAt = 0;
 
 /** 同期を1本だけ走らせる。走行中なら終わったあとにもう1周する */
 function runSync(manifestResponse = null) {
@@ -137,6 +144,7 @@ function runSync(manifestResponse = null) {
     syncAgain = true;
     return syncRunning;
   }
+  lastSyncAt = Date.now();
   syncRunning = (async () => {
     try {
       do {
@@ -190,14 +198,15 @@ function selectTargets(manifest, preferences, now = Date.now()) {
   const starredStreams = new Set(values.filter((value) => value.startsWith(STREAM_STAR_PREFIX))
     .map((value) => value.slice(STREAM_STAR_PREFIX.length)));
   const hidden = new Set(preferences.hiddenSources ?? []);
-  const cutoff = now - KEEP_DAYS * 24 * 60 * 60 * 1000;
   // グループのキーはトップの画面と同じ決め方（stream が無ければ repository）
   const isStarred = (page) => starredPages.has(page.source) || starredStreams.has(page.stream ?? page.repository);
+  const cutoff = now - KEEP_DAYS * 24 * 60 * 60 * 1000;
   return (manifest.pages ?? [])
     .filter((page) => page.slug && !hidden.has(page.source))
     .filter((page) => isStarred(page) || Date.parse(page.date) >= cutoff)
     .sort((a, b) => (Number(isStarred(b)) - Number(isStarred(a)))
-      || String(b.date).localeCompare(String(a.date)));
+      || String(b.date).localeCompare(String(a.date)))
+    .map((page) => ({ ...page, starred: isStarred(page) }));
 }
 
 /** 並列数を絞って全件処理する。1件の失敗は握りつぶして先へ進む */
@@ -262,21 +271,51 @@ function localRefs(html, baseUrl) {
   return [...refs];
 }
 
+/**
+ * 取って保存する。保存済みなら版（ETag）を添えて聞き、変わっていなければ中身は送られてこない（304）。
+ * 返すのは中身の入った応答。取れなければ null
+ */
 async function fetchInto(cache, url) {
-  const response = await fetch(url, { credentials: 'same-origin' });
+  const key = cacheKey(url);
+  const saved = await cache.match(key);
+  const etag = saved?.headers?.get('etag');
+  const response = await fetch(url, etag
+    ? { credentials: 'same-origin', cache: 'no-store', headers: { 'If-None-Match': etag } }
+    : { credentials: 'same-origin' });
+  if (saved && response.status === 304) return saved;
   if (!isCacheable(response)) return null;
-  await cache.put(cacheKey(url), response.clone());
+  await cache.put(key, response.clone());
   return response;
 }
 
+/** 画像などの合計が重いか。数が少ないページは調べずに軽いとみなす */
+async function isHeavy(refs) {
+  if (refs.length <= 10) return false;
+  let total = 0;
+  await eachLimited(refs, ASSET_CONCURRENCY, async (url) => {
+    if (total > HEAVY_BYTES) return;
+    const head = await fetch(url, { method: 'HEAD', credentials: 'same-origin' });
+    total += Number(head.headers.get('content-length') || 0);
+  });
+  return total > HEAVY_BYTES;
+}
+
 /** 1ページぶん（HTML と同梱物）を保存する。版が同じなら何もしない */
-async function storePage(cache, page, state) {
+async function storePage(cache, page, state, starred) {
   const indexUrl = new URL(`${PAGE_BASE}${page.slug}/index.html`, self.location.origin).href;
-  if (state[page.slug] === page.date && await cache.match(indexUrl)) return false;
+  const saved = state[page.slug];
+  if (!starred && saved === `${page.date}${HEAVY_MARK}`) return false;
+  if (saved === page.date && await cache.match(indexUrl)) return false;
   const response = await fetchInto(cache, indexUrl);
   if (!response) return false;
   const html = await response.text();
-  await eachLimited(localRefs(html, indexUrl), ASSET_CONCURRENCY, (url) => fetchInto(cache, url));
+  const refs = localRefs(html, indexUrl);
+  if (!starred && await isHeavy(refs)) {
+    state[page.slug] = `${page.date}${HEAVY_MARK}`;
+    await writeState(cache, state);
+    return false;
+  }
+  await eachLimited(refs, ASSET_CONCURRENCY, (url) => fetchInto(cache, url));
   state[page.slug] = page.date;
   await writeState(cache, state);
   return true;
@@ -329,24 +368,59 @@ async function syncOffline(manifestResponse) {
       stopped = true;
       return;
     }
-    await storePage(cache, page, state);
+    await storePage(cache, page, state, page.starred);
   });
   if (stopped) syncAgain = true; // 切り上げた分は次の周で続ける
 }
 
 // ── 閲覧（まずサーバー、切れていたら保存分） ────────────────────────────────
 
+/** ログアウトしていたら保存した画面を捨て、変わっていたら入れ替えて開いている画面へ知らせる */
+async function refreshShell(cache, key, saved) {
+  const response = await fetch(key, { credentials: 'same-origin', cache: 'no-cache', redirect: 'manual' });
+  if (response.type === 'opaqueredirect') { await cache.delete(key); return; }
+  if (!isCacheable(response)) return;
+  const changed = response.headers.get('etag') !== saved.headers.get('etag');
+  await cache.put(key, response);
+  if (!changed) return;
+  for (const client of await self.clients.matchAll({ type: 'window' })) client.postMessage({ type: 'shell-updated' });
+}
+
+/** 保存した画面を先に返す。無ければ null */
+async function savedShell(event, request, url) {
+  const home = request.mode === 'navigate' && !ON_CONTENT && (url.pathname === '/' || url.pathname === '/index.html');
+  if (!INSTANT_SHELL || !(home || INSTANT_FILES.includes(url.pathname))) return null;
+  const cache = await caches.open(CACHE_NAME);
+  const key = cacheKey(url);
+  const saved = await cache.match(key);
+  // 「更新」や再読み込みのときは、保存分を返さず最新を取る
+  if (!saved || request.cache === 'reload' || request.cache === 'no-cache') return null;
+  event.waitUntil(refreshShell(cache, key, saved).catch(() => {}));
+  return saved;
+}
+
+/** 保存済みの画像は、変わっていないことだけ確かめて保存分を返す */
+async function reuseImage(request, key) {
+  if (request.destination !== 'image') return null;
+  const saved = await caches.match(key);
+  const etag = saved?.headers?.get('etag');
+  if (!etag) return null;
+  const response = await fetch(request.url, { credentials: 'same-origin', cache: 'no-store', headers: { 'If-None-Match': etag } });
+  return response.status === 304 ? saved : response;
+}
+
 async function networkFirst(event, request, url) {
+  const instant = await savedShell(event, request, url);
+  if (instant) return instant;
   const key = cacheKey(url);
   const cache = await caches.open(CACHE_NAME);
   try {
-    const response = await fetch(request);
+    const response = await reuseImage(request, key) ?? await fetch(request);
     if (isCacheable(response)) {
       event.waitUntil(cache.put(key, response.clone()).catch(() => {}));
       // ?account= を付けて名指しした一覧（個別ページのドロワー）では同期しない。いま見ている側と違うことがある
-      // 閲覧面の一覧は、名指しされてもログイン中のアカウントの物しか返らない（どちら側かは一覧の account で分かる）。
-      // 閲覧面で一覧を読むのはページの上のバーだけなので、ここを同期の起点にする
-      if (url.pathname === '/list.json' && (!url.search || ON_CONTENT)) {
+      // 閲覧面を分けたインスタンスでは、ここでは走らせない。画面が落ち着いてから送ってくる offline-sync を起点にする
+      if (!SPLIT && url.pathname === '/list.json' && !url.search) {
         event.waitUntil(runSync(response.clone()));
       }
     }
@@ -383,9 +457,10 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(networkFirst(event, request, url));
 });
 
-// 画面側から明示的に同期を頼めるようにしておく（現状は使っていない）
+// 一覧とページが、表示の落ち着いたあとに同期を頼む
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'offline-sync') {
+    if (ON_CONTENT && Date.now() - lastSyncAt < SYNC_INTERVAL_MS) return;
     event.waitUntil(runSync());
   }
 });

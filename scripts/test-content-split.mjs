@@ -10,8 +10,8 @@ import { loadAuthFunction, loadContentFunction } from './load-auth-function.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const shareKey = 'test-share-signing-key';
-const ranges = [[3_325_256_768, 3_325_256_768]]; // 198.51.100.64/32
-const INTERNAL_IP = '198.51.100.64';
+const ranges = [[3_405_803_786, 3_405_803_786]]; // 203.0.113.10/32
+const INTERNAL_IP = '203.0.113.10';
 const owners = { 'personal-note': 'me', 'cert-drill': 'both', 'rv:stopped': '1' };
 const CONTENT = 'https://share.example.com';
 
@@ -200,7 +200,7 @@ assert((await content(event(`/s/p/${signExpires}/${JSON.parse(result.body.data).
 for (const [what, ev, status] of [
   ['未ログイン', signEvent({ who: {} }), 401],
   ['持ち主でないアカウント', signEvent({ s: 'personal-note' }), 401],
-  ['30日より先の期限', signEvent({ e: String(now() + 40 * 86400) }), 400],
+  ['90日より先の期限', signEvent({ e: String(now() + 91 * 86400) }), 400],
   ['知らない公開範囲', signEvent({ m: 'x' }), 400],
   ['本人のURLの署名に化ける公開範囲', signEvent({ m: 'viewer' }), 400],
   ['数字でない期限', signEvent({ e: 'abc' }), 400],
@@ -216,6 +216,9 @@ for (const uri of ['/robots.txt', '/og/demo-abc.jpg', '/icons/icon-192.png', '/f
   '/public/demo/index.html']) {
   result = await content(event(uri));
   assert(result.uri === uri, `閲覧面で ${uri} が開けない`);
+}
+for (const [ua, want] of [['facebookexternalhit/1.1;line-poker/1.0', '/og/card-line.jpg'], ['Slackbot 1.0', '/og/card.jpg'], ['Twitterbot/1.0', '/og/card.jpg']]) {
+  assert((await content(event('/og/card.jpg', { ua }))).uri === want, `閲覧面で ${ua} に返す画像が違う`);
 }
 assert((await content(event('/public/demo/'))).uri === '/public/demo/index.html', '末尾が / の公開ページが開けない');
 
@@ -236,8 +239,8 @@ assert(result.statusCode === 200 && result.body.data.includes('社内限定リ�
   '社内限定の共有のプレビューが、中身を含まない共通の文面になっていない');
 result = await content(event(timedUri({ slug: 'stopped' })));
 assert(result.statusCode === 403, '止めたページの共有が開けてしまう');
-result = await content(event(timedUri({ expiresAt: now() + 40 * 86400 })));
-assert(result.statusCode === 403, '上限（30日）より先の期限の共有が開けてしまう');
+result = await content(event(timedUri({ expiresAt: now() + 91 * 86400 })));
+assert(result.statusCode === 403, '上限（90日）より先の期限の共有が開けてしまう');
 result = await content(event(timedUri({ signature: 'b'.repeat(64) })));
 assert(result.statusCode === 403, '署名の違う共有が開けてしまう');
 const expired = timedUri({ expiresAt: now() - 60 });
@@ -250,6 +253,18 @@ const extendedContent = loadContentFunction({
 });
 result = await extendedContent(event(timedUri({ expiresAt: extendedExpires })));
 assert(result.uri === '/pages/demo/index.html', '本人が延ばした共有が開けない');
+const forwardTarget = `https://other.example.com/s/p/${now() + 86400}/${'b'.repeat(64)}/demo/index.html`;
+const forwardedContent = loadContentFunction({
+  shareKey, ranges, owners: { ...owners, [`fw:p:${extendedExpires}:demo`]: `${now() + 86400} ${forwardTarget}` },
+});
+result = await forwardedContent(event(timedUri({ expiresAt: extendedExpires })));
+assert(result.statusCode === 302 && result.headers.location.value === forwardTarget, '別の共有くんへ移したページの共有が転送されない');
+const liveExpires = now() + 3600;
+const earlyContent = loadContentFunction({
+  shareKey, ranges, owners: { ...owners, [`fw:p:${liveExpires}:demo`]: `${now() + 86400} ${forwardTarget}` },
+});
+result = await earlyContent(event(timedUri({ expiresAt: liveExpires })));
+assert(result.statusCode === 302 && result.headers.location.value === forwardTarget, '期限前に移したページの共有が転送されない');
 assert((await content(event('/shared/demo/index.html'))).statusCode === 403, '無期限の社内限定リンクが社外から開けてしまう');
 assert((await content(event('/shared/demo/index.html', { ip: INTERNAL_IP }))).uri === '/shared/demo/index.html', '無期限の社内限定リンクが社内から開けない');
 console.log('✅ 閲覧面：期限付き共有・公開ページ');

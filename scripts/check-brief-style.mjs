@@ -98,6 +98,29 @@ function committedAsV2(file) {
   }
 }
 
+// 相手へ渡すページ（brief-context が none）に、「範囲は変わりません」「日程は予定どおりです」のような
+// 変えなかった点の説明が残っていないかを見る。こちらで案を練り直した経緯から出る文で、初めて読む相手には何の話か分からない。
+export function unchangedNotes(html) {
+  if (!/<meta\s+name=["']brief-context["']\s+content=["']none["']/i.test(html)) return [];
+  const text = html.replace(/<(style|script|pre)\b[\s\S]*?<\/\1>/gi, '').replace(/<\/(p|td|li|h\d|div)>/gi, '\n').replace(/<[^>]+>/g, '');
+  return text.split(/[。\n]/).map((s) => s.trim())
+    .filter((s) => /(日程|範囲|予定|内容|進め方|方針|スコープ)[^。]{0,20}(変わりません|変わらず|変えません|変更はありません|変更しません|どおりです)$/.test(s));
+}
+
+/** クラスつきの pre の背景だけを明るくした規則。既定の .wrap pre（暗い背景・薄い文字）と詳細度が並ぶか上回るため、
+ *  背景だけが差し替わって文字色が残る。素の pre{} は .wrap pre に負けて暗いままなので対象外 */
+export function palePreRules(css) {
+  if (!/\.wrap pre\s*\{[^}]*(?<![-\w])color\s*:/.test(css)) return [];
+  const pale = /(?<![-\w])background(?:-color)?\s*:\s*(?:#fff\b|#ffffff\b|white\b|#[ef][0-9a-f][ef][0-9a-f][ef][0-9a-f]\b|var\(--(?:soft|surface|blue-soft|gold-soft)\b)/i;
+  const out = [];
+  for (const [, sel, body] of css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (!pale.test(body) || /(?<![-\w])color\s*:/.test(body)) continue;
+    const hit = sel.split(',').map((s) => s.trim()).find((s) => /(?:^|[\s>+~])pre(?:[.#[:][^\s>+~]*)?$/.test(s) && /[.#[]/.test(s));
+    if (hit) out.push(hit);
+  }
+  return out;
+}
+
 export function checkBriefStyle(html, file = null, { themeRoots } = {}) {
   const errors = [];
   const theme = briefTheme(html);
@@ -177,7 +200,7 @@ export function checkBriefStyle(html, file = null, { themeRoots } = {}) {
   if (!wrapCompact.includes('margin:0auto')) {
     errors.push('.wrap が中央配置の既定値 margin:0 auto ではない');
   }
-  if (!wrapCompact.includes('padding:0max(22px,env(safe-area-inset-left')) {
+  if (!/padding:0(?:var\(--page-side\)|max\((?:22|24)px,env\(safe-area-inset-left)/.test(wrapCompact)) {
     errors.push('.wrap の左右余白が共有くん既定ではない');
   }
 
@@ -189,9 +212,6 @@ export function checkBriefStyle(html, file = null, { themeRoots } = {}) {
     if (!washCompact.includes('position:fixed') || !washCompact.includes('background:var(--wash)')) {
       errors.push('地のグラデを描く固定層 body::before{position:fixed;…background:var(--wash)} がない');
     }
-    if (theme === 'glass' && !/body::after\s*\{[^}]*conic-gradient/i.test(css)) {
-      errors.push('glass テーマの輪（body::after の conic-gradient）がない');
-    }
   } else {
     const pageCss = compact(cssBlock(css, 'html,body'));
     if (!pageCss.includes('background:#fff')) {
@@ -199,7 +219,7 @@ export function checkBriefStyle(html, file = null, { themeRoots } = {}) {
     }
   }
   const bodyCss = compact(cssBlock(css, 'body'));
-  if (!bodyCss.includes('line-height:1.85') || !bodyCss.includes('font-size:15.5px')) {
+  if (!bodyCss.includes('line-height:1.85') || !/font-size:(?:15\.5|16)px/.test(bodyCss)) {
     errors.push('本文の行間または文字サイズが共有くん既定ではない');
   }
   if (!bodyCss.includes('font-feature-settings:"palt"1')) {
@@ -239,7 +259,7 @@ export function checkBriefStyle(html, file = null, { themeRoots } = {}) {
   if (/<section\b/i.test(html)) {
     const sectionCompact = compact(cssBlock(css, 'section'));
     const sectionBarCompact = compact(cssBlock(css, 'section::before'));
-    if (!sectionCompact.includes('padding:46px036px') || !sectionCompact.includes(`border-top:1pxsolidvar(--${v2 ? 'hair' : 'line'})`)) {
+    if (!/padding:(?:46px036px|64px048px)/.test(sectionCompact) || !sectionCompact.includes(`border-top:1pxsolidvar(--${v2 ? 'hair' : 'line'})`)) {
       errors.push('セクションの余白または上ヘアラインが共有くん既定ではない');
     }
     if (!sectionBarCompact.includes('width:72px') || !sectionBarCompact.includes('height:3px')
@@ -255,14 +275,14 @@ export function checkBriefStyle(html, file = null, { themeRoots } = {}) {
 
   if (/<h2\b/i.test(html)) {
     const h2Compact = compact(cssBlock(css, 'h2'));
-    if (!h2Compact.includes('color:var(--blue-deep)') || !h2Compact.includes('font-size:23px')) {
+    if (!h2Compact.includes('color:var(--blue-deep)') || !/font-size:2[34]px/.test(h2Compact)) {
       errors.push('h2 が共有くん既定の見出しスタイルではない');
     }
   }
   if (/<h3\b/i.test(html)) {
     const h3Compact = compact(cssBlock(css, 'h3'));
     if (!h3Compact.includes('border-left:3pxsolidvar(--blue-bright)')
-      || !h3Compact.includes('padding-left:13px')) {
+      || !/padding-left:1[23]px/.test(h3Compact)) {
       errors.push('h3 の左ブルーラインが共有くん既定ではない');
     }
   }
@@ -276,6 +296,10 @@ export function checkBriefStyle(html, file = null, { themeRoots } = {}) {
     if (!tocListCompact.includes('grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr))')) {
       errors.push('目次が共有くん既定の2段組みではない');
     }
+  }
+
+  for (const selector of palePreRules(css)) {
+    errors.push(`${selector} が背景だけを明るくして文字色を指定していない（既定の .wrap pre の薄いグレーの文字が残り、白地で読めない）。送る文面は <pre class="draft"> の既定の見た目を使うか、background と color を同じ1ブロックで書く`);
   }
 
   for (const match of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
@@ -299,6 +323,8 @@ export function checkBriefStyle(html, file = null, { themeRoots } = {}) {
     if (!/<thead\b/i.test(html) || !/<tbody\b/i.test(html)) {
       errors.push('表に thead / tbody の明示がない');
     }
+    const uneven = unevenTables(html);
+    if (uneven > 0) errors.push(`行によって列の数が違う表が${uneven}個（見出しの帯が途中で切れ、余った列が右に飛び出す）。全部の行の td と th の数をそろえる`);
     if (v2) {
       if (!cssCompact.includes('thead{background:var(--thead-bg)')) errors.push('v2 の表ヘッダー thead{background:var(--thead-bg)} がない');
       // v2 の表は白い面と角丸を .table-wrap（かカード）が持つ。裸の table は地の上に四角い見出し帯だけが浮き、角が角張って見える
@@ -387,6 +413,25 @@ export function flatFigureCount(html) {
   const svgs = withoutDefs(html.split('<body')[1] ?? html).match(/<svg\b[\s\S]*?<\/svg>/gi) ?? [];
   return svgs.filter((svg) => (svg.match(/<(rect|path|polygon|circle)\b/gi) ?? []).length >= 3
     && !/class=["'][^"']*\b(s-deep|s-ink|s-4)\b/.test(svg) && !DARK_FILL.test(svg)).length;
+}
+
+// glass の背景は水色なので、文字を乗せる面まで水色にすると文字が読みにくい。
+// ページ固有の CSS・style 属性・図の塗りに直書きされた淡い水色を数える（既定スタイルシートと画像データは見ない）。
+export function paleAquaFaceCount(html) {
+  if (!/<html\b[^>]*\bdata-brief=["']glass["']/i.test(html)) return 0;
+  const end = html.indexOf('既定スタイルシート v2 ここまで');
+  const own = (end < 0 ? html : html.slice(end)).replace(/data:[^"')]+/g, '');
+  const pale = (hex) => {
+    const h = hex.length === 4 ? hex.replace(/[0-9a-f]/gi, '$&$&') : hex;
+    if (h.length !== 7) return false;
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+    const max = Math.max(r, g, b); const min = Math.min(r, g, b);
+    if (max - min < 14 || max + min < 380) return false;
+    const hue = max === b ? 240 + (60 * (r - g)) / (max - min) : max === g ? 120 + (60 * (b - r)) / (max - min) : 0;
+    return hue >= 165 && hue <= 215;
+  };
+  const decls = [...own.matchAll(/\b(?:background(?:-color|-image)?|fill)\s*(?::|=["'])\s*([^;}"']*)/gi)].map((m) => m[1]);
+  return decls.flatMap((d) => d.match(/#[0-9a-f]{3,6}\b/gi) ?? []).filter(pale).length;
 }
 
 // 濃い面（.s-deep・.s-ink、濃い色の rect）の上に、白にならない文字を置くと黒い文字が濃い面に沈む。
@@ -559,6 +604,38 @@ export function narrowFigureErrors(html) {
     'PC用の横長版 <svg class="fig-wide" viewBox="0 0 860 …"> とスマホ用の縦長版 <svg class="fig-tall" viewBox="0 0 340 …"> を同じ figure に描き分ける（kb-html-briefing design-rules.md）'];
 }
 
+// 図は svg{width:100%} で本文の幅まで引き伸ばされるため、狭い viewBox に本文並みの文字を書くと、図の中だけ文字と箱が大きくなる。
+// 配信ページでは shell/page-widen.js が縮めるが、手元のHTML（JavaScript の動かない写し）では縮まない。
+// そこで原稿の段階で、描かれたときの文字の大きさ（中央値）を本文と比べて止める。
+const FIG_DRAWN_WIDTH = 860;   // .wrap 940px から左右の余白と .fig の内側の余白を引いた、PCでの描画幅
+const FIG_TEXT_MAX = 18.5;     // 本文 15.5px の約1.2倍。図の題だけが少し大きいのは許す
+export function oversizedFigureErrors(html) {
+  const body = withoutDefs(html.split('<body')[1] ?? html);
+  const bad = [];
+  for (const svg of body.match(/<svg\b[\s\S]*?<\/svg>/gi) ?? []) {
+    const tag = svg.match(/^<svg\b[^>]*>/i)[0];
+    if (/\bfig-tall\b/.test(tag) || (/\swidth=/.test(tag) && /\sheight=/.test(tag))) continue;
+    const vb = Number(tag.match(/viewBox=["']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)/i)?.[1]);
+    if (!(vb >= 300)) continue;   // アイコンは対象外
+    const sizes = [];
+    // text に無ければ、親の svg・g に書いた文字サイズを使う（CSS のクラスで決めた分は check:svg-text が実寸で測る）
+    const inherited = svg.match(/<(?:svg|g)\b[^>]*?font-size\s*[=:]\s*["']?\s*([\d.]+)/i)?.[1];
+    for (const [, attrs, inner] of svg.matchAll(/<text\b([^>]*)>([\s\S]*?)<\/text>/gi)) {
+      const size = Number(attrs.match(/font-size\s*[=:]\s*["']?\s*([\d.]+)/i)?.[1] ?? inherited);
+      const chars = Math.min(inner.replace(/<[^>]+>/g, '').trim().length, 40);
+      for (let i = 0; size && i < chars; i += 1) sizes.push(size);
+    }
+    if (sizes.length < 6) continue;
+    sizes.sort((a, b) => a - b);
+    const cap = Number(tag.match(/max-width\s*:\s*([\d.]+)px/i)?.[1] ?? Infinity);
+    const drawn = sizes[Math.floor(sizes.length / 2)] * (Math.min(FIG_DRAWN_WIDTH, cap) / vb);
+    if (drawn > FIG_TEXT_MAX) bad.push(`${tag.match(/aria-label=["']([^"']{1,20})/i)?.[1] ?? `viewBox 幅${vb}`} ${drawn.toFixed(1)}px`);
+  }
+  if (!bad.length) return [];
+  return [`図の文字が本文（15.5px）より大きすぎる図が${bad.length}枚（${bad.join('、')}）。図の中だけ文字と箱が急に大きく見える。` +
+    'viewBox の幅を 860 にして文字を 15 前後で描き直す。形を変えないなら svg に style="max-width:◯px;margin:0 auto"（viewBox 幅 × 15 ÷ 図の文字サイズ）を付ける'];
+}
+
 // HTML で組む図（時間軸カレンダー .gcal・月別カレンダー .cal-grid。kb-html-briefing modern-layout.md）も図として数える
 const HAS_FIGURE = /<svg|<img|class=["'][^"']*\b(gcal|cal-grid)\b/i;
 
@@ -572,17 +649,41 @@ export function figureErrors(html) {
   ];
 }
 
+// クラウドの構成図は公式アイコンで描く。サービス名を書いた箱と矢印だけの構成図は、読み手が
+// どのサービスかを文字で拾い直すことになるため。
+// 図の文字にクラウドのサービス名が2つ以上あり、<image>（公式アイコン）が1つも無い図を止める。
+const CLOUD_SERVICE = /\b(CloudFront|Lambda|DynamoDB|S3|Cognito|API Gateway|AgentCore|Bedrock|ECS|Fargate|EC2|Aurora|RDS|SQS|SNS|EventBridge|Step Functions|Amplify|WAF|AppSync|Kinesis|Glue|Athena|Redshift|SageMaker|Synapse|Data Factory|Fabric|Power BI|Cosmos DB|App Service|Blob Storage|Cloud Run|Cloud Storage|Pub\/Sub|Vertex AI|BigQuery)\b/g;
+export function iconlessCloudFigureErrors(html) {
+  if (/<meta\s+name=["']brief-cloud-icons["']\s+content=["']none["']/i.test(html)) return [];
+  const svgs = withoutDefs(html.split('<body')[1] ?? html).match(/<svg\b[\s\S]*?<\/svg>/gi) ?? [];
+  const bad = svgs.filter((svg) => {
+    if (/<image\b/i.test(svg)) return false;
+    const text = [...svg.matchAll(/<text\b[^>]*>([\s\S]*?)<\/text>/gi)].map((m) => m[1].replace(/<[^>]+>/g, '')).join(' ');
+    return new Set(text.match(CLOUD_SERVICE) ?? []).size >= 2;
+  });
+  if (!bad.length) return [];
+  return [
+    `クラウドのサービス名を2つ以上書いた図が ${bad.length} 枚あり、公式アイコンが1つも無い。構成図は` +
+      'AWS・Azure などの公式アイコン（references/icons.md）を <image> で置いて描く。アイコンを置かない理由がある図のページだけ <meta name="brief-cloud-icons" content="none">',
+  ];
+}
+
 const ORIGINAL_BLOCK = /<(div|blockquote|pre)\b[^>]*class=["'][^"']*\boriginal-message\b[^"']*["'][^>]*>[\s\S]*?<\/\1>/gi;
 
 // メール・Slack など相手から届いた文面へ対応するページは、相手の原文を一字一句そのまま載せる。
 // 本人はページ1枚で元の文面のニュアンスまで読み、Gmail や Slack を開きに行かないため。
 // 返信の下書き・返信案の見出しがあるのに原文の枠（class="original-message"）が無ければ止める。
+const isReplyHeading = (t) => (/返信|回答案|返答/.test(t) && /下書き|案|文面/.test(t)) || /送る返信/.test(t);
 export function originalMessageErrors(html) {
   if (/<meta\s+name=["']brief-original["']\s+content=["']none["']/i.test(html)) return [];
   const body = html.split('<body')[1] ?? html;
   const headings = [...body.matchAll(/<h[2-4]\b[^>]*>([\s\S]*?)<\/h[2-4]>/gi)].map((m) => m[1].replace(/<[^>]+>/g, ''));
-  if (!headings.some((t) => /返信|回答案|返答/.test(t) && /下書き|案|文面/.test(t))) return [];
-  if (/class=["'][^"']*\boriginal-message\b/i.test(body)) return [];
+  if (!headings.some(isReplyHeading)) return [];
+  const first = body.search(/class=["'][^"']*\boriginal-message\b/i);
+  // 本人は届いた文面を知らずにページを開くので、返信案が先にあると何への返事か分からない。返信案の枠を原文と数えないよう位置で見る。
+  const reply = [...body.matchAll(/<h[2-4]\b[^>]*>([\s\S]*?)<\/h[2-4]>/gi)].find((m) => isReplyHeading(m[1].replace(/<[^>]+>/g, '')));
+  if (first >= 0 && first < reply.index) return [];
+  if (first >= 0) return ['返信案が、相手から届いた文面より前にある。届いた文面の概要（誰から・何の件・何を聞かれているか）と原文を先に置き、答えと返信案を後ろへ回す（kb-html-briefing「届いた文面へ対応するページ」）'];
   return [
     '返信の下書きがあるのに、相手から届いた文面の原文が無い。メール・Slack の本文（宛名から結びの挨拶まで。署名・免責文は省く）を一字一句変えずに ' +
       '<div class="original-message"> へ載せ、添付は中身の要約を同じページに置く（kb-html-briefing「届いた文面へ対応するページ」。' +
@@ -686,12 +787,25 @@ function styleWarnings(html) {
   // 定着したIT用語を和語・擬人化へ直した呼び名（「デプロイ」を「配置」、Lambda を「取り込みの係」。writing-guide）
   const coined = text.match(/[一-龠ぁ-んァ-ヶ]{1,6}の係|本番への?配置|未配置|配置(後|直後|待ち|しました|します|する)/g);
   if (coined) warnings.push(`IT用語を言い換えた呼び名が${coined.length}件（例:「${coined[0]}」）。「デプロイ」「取り込みの Lambda」のように、定着したカタカナ語・部品名で書く（writing-guide）`);
-  // 漢語が自然な語を和語の名詞にした言い回し（「確かめが要る」「確かめを通す」。writing-guide 最頻出13）
-  const wago = text.match(/(?:確かめ|調べ|書き留め|書き戻し)(?![らりるれろたてまなずよさせ物ご直])|試し(?=が|を|の|は|も|済み|中)/g);
-  if (wago) warnings.push(`漢語を和語へ言い換えた語が${wago.length}件（例:「${wago[0]}」）。ふだん漢語で言う語は「確認」「調査」のように漢語で書く（writing-guide 最頻出13）`);
-  const banned = text.match(
-    /効[くきい]|効か|—|──|手が止ま|だったりします|合図です|届かない|地続き|一撃で|仕込[みむ]|拾ってくれ|たちが悪い|下ごしらえ|腑に落ち|泣きどころ|方向感|驚くほど|一気に|劇的に|目に見えて|構いません|構わない/g,
-  );
+  const aqua = paleAquaFaceCount(html);
+  if (aqua) warnings.push(`淡い水色の面が${aqua}件。背景も水色なので、上に乗る文字が読みにくくなる。文字を乗せる面は薄いグレー（var(--blue-soft)・.s-1〜.s-4）で塗る`);
+  // 禁止語と見立ての名詞は writing-guide の ai-smell-patterns.json（チャットの hook・スライドの検査と同じ一覧）から読む。
+  // 一覧が無い環境では、下の固定の一覧で見る
+  let bannedRe = /効[くきい]|効か|—|──|手が止ま|だったりします|合図です|届かない|地続き|一撃で|仕込[みむ]|拾ってくれ|たちが悪い|下ごしらえ|腑に落ち|泣きどころ|方向感|驚くほど|一気に|劇的に|目に見えて|構いません|構わない/g;
+  try {
+    const listUrl = new URL('../../claude/skills/writing-guide/ai-smell-patterns.json', import.meta.url);
+    const rows = JSON.parse(readFileSync(listUrl, 'utf8')).patterns
+      .filter((e) => ['禁止語', 'ダッシュ', '見立ての名詞'].includes(e.name));
+    if (rows.length) bannedRe = new RegExp(rows.map((e) => e.pattern).join('|'), 'g');
+  } catch {}
+  // 打ち消してから答えを明かす型（「〜わけでもありません。…対象はAではなく、Bです」）。一覧の「前置きと種明かし」と同じ
+  try {
+    const rows = JSON.parse(readFileSync(new URL('../../claude/skills/writing-guide/ai-smell-patterns.json', import.meta.url), 'utf8')).patterns;
+    const row = rows.find((e) => e.name === '前置きと種明かし');
+    const hits = row ? text.match(new RegExp(row.pattern, 'g')) : null;
+    if (hits) warnings.push(`打ち消してから答えを明かす言い方が${hits.length}件（例:「${hits[0]}」）。${row.fix}（writing-guide）`);
+  } catch {}
+  const banned = text.match(bannedRe);
   if (banned) {
     warnings.push(
       `writing-guide の禁止語: ${[...new Set(banned)].join('・')}。言い換えではなく文ごと書き直す`,
@@ -790,6 +904,40 @@ function styleWarnings(html) {
       `箇条書きの行頭が「太字ラベル＋コロン」の行が${labelColon.length}件。ラベルを外し、` +
         'ほかの項目と同じ粒度の1文で書き直す（writing-guide 最頻出パターン8）',
     );
+  }
+  // 太字はマーカーで強調する（brief.css）。多すぎるとメリハリが消える。
+  // 小見出し1つの範囲で、段落と箇条書きの太字が3つ以上あれば名指しする（表・ボタン・見出しの太字は数えない）
+  const boldBlocks = body.split(/<section\b/i).slice(1).flatMap((sec) => sec.split(/<h3\b/i))
+    .map((blk) => ({
+      name: (blk.match(/^[^>]*>([\s\S]*?)<\/h3>/i)?.[1] ?? blk.match(/<h2[^>]*>([\s\S]*?)<\/h2>/i)?.[1] ?? '')
+        .replace(/<[^>]+>/g, '').trim().slice(0, 14),
+      n: (blk.match(/<(p|li)\b[^>]*>[\s\S]*?<\/\1>/gi) ?? [])
+        .map((t) => t.replace(/<a\b[\s\S]*?<\/a>/gi, ''))
+        .reduce((a, t) => a + (t.match(/<(b|strong)>/gi)?.length ?? 0), 0),
+    }))
+    .filter((x) => x.n >= 3);
+  if (boldBlocks.length) {
+    warnings.push(
+      `太字が3つ以上ある小見出しが${boldBlocks.length}件（例:${boldBlocks.slice(0, 3).map((x) => `${x.name}＝${x.n}個`).join('・')}）。` +
+        '太字はマーカーで強調されるので、小見出しごとに結論か注意点の1〜2か所に絞る（kb-html-briefing「本文の決まり」）',
+    );
+  }
+  // 文字量のバランス。図以外の本文が1節平均800字を超えるか、1節で1,500字を超えるページは詰め込みすぎに見える。
+  // 読みやすいページは1節平均600字前後に収まる
+  const secChars = body.split(/<section\b/i).slice(1).map((sec) => ({
+    name: (sec.match(/<h2[^>]*>([\s\S]*?)<\/h2>/i)?.[1] ?? '').replace(/<[^>]+>/g, '').trim().slice(0, 14),
+    n: sec.replace(/<(script|style)[\s\S]*?<\/\1>/gi, '').replace(/<svg[\s\S]*?<\/svg>/gi, '')
+      .replace(/<[^>]+>/g, '').replace(/&[a-z#0-9]+;/gi, 'x').replace(/\s+/g, '').length,
+  })).filter((x) => x.n > 0);
+  if (secChars.length >= 2) {
+    const avg = Math.round(secChars.reduce((a, x) => a + x.n, 0) / secChars.length);
+    const heavy = secChars.filter((x) => x.n > 1500);
+    if (avg > 800 || heavy.length) {
+      warnings.push(
+        `本文が多すぎる（図を除いて1節平均${avg}字${heavy.length ? `、1,500字超えが${heavy.map((x) => `${x.name}＝${x.n}字`).join('・')}` : ''}）。` +
+          '目安は1節600字前後。図や表と同じことを言い直すカード・注記を消し、但し書きは節末に1つへまとめる（kb-html-briefing「本文の決まり」）',
+      );
+    }
   }
   // 節がビジーになる型：長い表・長い箇条書き。kb-html-briefing「1つの箱・1つのセルに、
   // 同じ重さの項目を4つ以上並べない」。カテゴリの箱（1箱3項目まで）か図に組み直す
@@ -1016,12 +1164,38 @@ export function imageAspectErrors(html) {
   return [`画像 ${imgs.length} 枚に height 属性があり、CSS で幅だけ縮めているので縦に引き伸ばされる。img の規則に height:auto を足す`];
 }
 
-/** IT用語を自作の日本語へ置き換えた呼び名。警告では残りやすいので不合格にする。
- *  語の一覧は personal/marp/tools/check-ai-smell.py の「和訳した用語」とそろえる */
+/** IT用語を自作の日本語へ置き換えた呼び名。警告では残りやすいので不合格にする。 */
 export function coinedTermErrors(html) {
   const text = html.replace(/<(style|script)[\s\S]*?<\/\1>/gi, '').replace(/<[^>]+>/g, ' ');
-  const wayaku = text.match(/指紋|記録帳|来歴|読み替え|読み替える|切り口|作り置き|縦に積|横に並ん|積み直|星[型形]|スター型|名前のテーブル|数字のテーブル|取り込みの係|素性の札|(?<![車出天])窓(?![口側際辺])|試し読み|足し上げ|足し込|事実の表/g);
+  const wayaku = text.match(/指紋|記録帳|来歴|読み替え|読み替える|切り口|作り置き|縦に積|横に並ん|積み直|星[型形]|スター型|名前のテーブル|数字のテーブル|取り込みの係|素性の札|(?<![車出天同])窓(?![口側際辺]|の杜)|試し読み|足し上げ|足し込|事実の表/g);
   return wayaku ? [`IT用語を自作の日本語へ置き換えた呼び名が${wayaku.length}件（例:「${[...new Set(wayaku)].slice(0, 5).join('・')}」）。ハッシュ値・ファクトテーブル・ディメンションテーブル・マテリアライズドビュー・縦持ちへの変換（unpivot）のように、技術用語で書き、やさしい説明は別の文で添える（writing-guide）`] : [];
+}
+
+/** writing-guide の ai-smell-patterns.json のうち、scopes に chat がある型を本文へ当てる。
+ *  一覧の「スライド専用」の型は、説明文では普通に使う形まで当たるので当てない。
+ *  styleWarnings が別の文面で警告している型（OWN_SMELLS）は二重に出さない。
+ *  新しい型は一覧へ足せばここにも入る（以前は型名を4つ書き並べて読んでいて、後から足した型が検査に入らなかった） */
+const OWN_SMELLS = ['指し示しのキメ', '禁止語', 'ダッシュ', '見立ての名詞'];
+export function sharedSmells(html, rows = null) {
+  let list = rows;
+  if (!list) {
+    try {
+      list = JSON.parse(readFileSync(new URL('../../claude/skills/writing-guide/ai-smell-patterns.json', import.meta.url), 'utf8')).patterns;
+    } catch { return []; }
+  }
+  const text = (html.split(/<body[^>]*>/i)[1] ?? html)
+    .replace(/<(style|script|pre|code)\b[\s\S]*?<\/\1>/gi, '')
+    .replace(ORIGINAL_BLOCK, '')
+    .replace(/<div class="localpath">[\s\S]*?<\/div>/g, '')
+    .replace(/<[^>]+>/g, '\n');
+  const out = [];
+  for (const e of list) {
+    if (!(e.scopes ?? []).includes('chat') || OWN_SMELLS.includes(e.name)) continue;
+    let hits;
+    try { hits = text.match(new RegExp(e.pattern, 'gm')); } catch { continue; }
+    if (hits) out.push(`${e.name}が${hits.length}件（${[...new Set(hits.map((h) => h.trim()))].slice(0, 4).join('・')}）。${e.fix}（writing-guide）`);
+  }
+  return out;
 }
 
 /** 1ページ分の検査結果。CLI と publish（build.mjs の警告）が同じ判定を使う */
@@ -1124,6 +1298,15 @@ export function cardHeadingErrors(html) {
   // カード1枚ずつ、題の直後が .card-body でないもの（本文が枠の端にくっつく。ページに1つでも card-body があると上の検査を通っていた）
   const bare = [...body.matchAll(/<div class="card(?:\s[^"]*)?"[^>]*>\s*<h4\b[^>]*>((?:(?!<\/h4>)[\s\S])*)<\/h4>\s*(?!<div class="card-body)<(?!\/div>)/g)];
   const out = bare.length ? [`本文が .card-body に入っていないカードが${bare.length}枚（例:「${bare[0][1].replace(/<[^>]+>/g, '').trim().slice(0, 20)}」）。スマホで文字が枠の端にくっつくので <div class="card"><h4>題</h4><div class="card-body">…</div></div> の形にする`] : [];
+  /* カードの題（v2 では色の帯）の中に自作の札を置くと、帯の .card>h4 span の白文字が当たり、淡い地の札では文字が読めない。
+     帯の中の札は .tag（白地＋濃い文字）にし、おすすめの印はどこに置くときも .tag.rec（濃い朱の地＋白文字）にする */
+  const tagFix = 'カードの題の札は <span class="tag">…</span>、おすすめの印は <span class="tag rec">おすすめ</span> にする（kb-html-briefing の decision-pages.md）';
+  const selfBadges = [...body.matchAll(/<(h4)\b[^>]*>((?:(?!<\/h4>)[\s\S])*)<\/h4>/g)]
+    .flatMap((m) => [...m[2].matchAll(/<span\b[^>]*class="([^"]+)"[^>]*>/g)].map((x) => x[1]))
+    .filter((c) => !c.split(/\s+/).includes('tag'));
+  if (selfBadges.length) out.push(`カードの題に自作の札が${selfBadges.length}個（例: span.${selfBadges[0].split(/\s+/)[0]}）。帯の白文字が当たって読めなくなる。${tagFix}`);
+  const recs = [...body.matchAll(/<span\b([^>]*)>\s*(おすすめ|推奨)\s*<\/span>/g)].filter((m) => !/class="[^"]*\btag\b[^"]*\brec\b|class="[^"]*\brec\b[^"]*\btag\b/.test(m[1]));
+  if (recs.length) out.push(`「${recs[0][2]}」の印が .tag.rec でないものが${recs.length}個。地の色によって読めなくなる。${tagFix}`);
   return bad.length ? [...out, `カードの題が h4 以外で${bad.length}件（例:「${bad[0][2].replace(/<[^>]+>/g, '').trim().slice(0, 20)}」が <${bad[0][1]}>）。<div class="card"><h4>題</h4><div class="card-body">…</div></div> の形にする`] : out;
 }
 
@@ -1136,10 +1319,22 @@ export function missingRefErrors(html) {
   return refs.length ? [`図が参照する定義がページに無い: ${refs.map((r) => '#' + r).join('、')}。塗りが空になり文字が消える。fill="url(#…)" を直書きせず class="s-deep" などの部品で塗り、定義 <svg class="brief-defs"> は雛形（npm run new:page）から入れる`] : [];
 }
 
+/** 本文に裸で書いた URL（<a> の外の https://…）があるか。
+ *  本人はページからクリック1回で記事や実物を開くため、URL は必ず <a href> にし、文字は記事名や名前にする */
+export function bareUrlErrors(html) {
+  const body = (html.split(/<body[^>]*>/i)[1] ?? '')
+    .replace(/<(style|script)[\s\S]*?<\/\1>/gi, '')
+    .replace(/<a\b[\s\S]*?<\/a>/gi, '')
+    .replace(/<code\b[\s\S]*?<\/code>/gi, '')
+    .replace(/<[^>]+>/g, ' ');
+  const urls = body.match(/https?:\/\/[^\s<"'）)]+/g) ?? [];
+  return urls.length ? [`リンクになっていない URL が${urls.length}件（例: ${urls[0]}）。<a href="…">記事名や名前</a> にして、ページからクリック1回で開けるようにする`] : [];
+}
+
 export function briefIssues(html, file) {
   return {
-    errors: [...checkBriefStyle(html, file), ...figureErrors(html), ...emptyFigureErrors(html), ...narrowFigureErrors(html), ...contextErrors(html, path.resolve(file)), ...originalMessageErrors(html), ...nowrapCellErrors(html),...caseHeaderErrors(html, path.resolve(file)), ...missingImages(html, file), ...externalImageErrors(html), ...imageAspectErrors(html), ...coinedTermErrors(html), ...localPathErrors(html), ...cardHeadingErrors(html), ...missingRefErrors(html)],
-    warnings: styleWarnings(html),
+    errors: [...checkBriefStyle(html, file), ...figureErrors(html), ...emptyFigureErrors(html), ...narrowFigureErrors(html), ...oversizedFigureErrors(html), ...contextErrors(html, path.resolve(file)), ...originalMessageErrors(html), ...iconlessCloudFigureErrors(html), ...nowrapCellErrors(html),...caseHeaderErrors(html, path.resolve(file)), ...missingImages(html, file), ...externalImageErrors(html), ...imageAspectErrors(html), ...coinedTermErrors(html), ...localPathErrors(html), ...cardHeadingErrors(html), ...missingRefErrors(html), ...bareUrlErrors(html)],
+    warnings: [...styleWarnings(html), ...sharedSmells(html), ...unchangedNotes(html).map((s) => `相手へ渡すページに、変えなかった点の説明がある（「${s.slice(-40)}」）。こちらで案を練り直した経緯は相手に関係が無いので消す`)],
   };
 }
 
@@ -1179,6 +1374,19 @@ export function denseCards(html) {
     if (text.length > 120) out.push(m[1].replace(/<[^>]+>/g, '').trim());
   }
   return out;
+}
+
+/** 行ごとの列数がそろっていない表の数。colspan は足し、rowspan か入れ子のある表は数えない */
+export function unevenTables(html) {
+  const body = (html.split(/<body\b/i)[1] ?? html).replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, '').replace(/<!--[\s\S]*?-->/g, '');
+  let uneven = 0;
+  for (const [, inner] of body.matchAll(/<table\b[^>]*>([\s\S]*?)<\/table>/gi)) {
+    if (/<table\b|\browspan\s*=/i.test(inner)) continue;
+    const counts = inner.split(/<tr\b/i).slice(1).map((row) => [...row.matchAll(/<t[dh]\b([^>]*)>/gi)]
+      .reduce((n, [, attrs]) => n + Number(attrs.match(/\bcolspan\s*=\s*["']?(\d+)/i)?.[1] ?? 1), 0)).filter(Boolean);
+    if (new Set(counts).size > 1) uneven++;
+  }
+  return uneven;
 }
 
 /** .table-wrap・.card のどちらの中にも無い <table> の数 */

@@ -86,15 +86,25 @@ ${BRIEF_DEFS}
       <div class="card"><h4>カードの題</h4><div class="card-body"><p>本文。</p></div></div>
     </div>
     <figure class="fig">
-      <svg viewBox="0 0 640 132" role="img" aria-label="見本の流れ図">
-        <rect class="s-tile" x="8" y="20" width="180" height="92" rx="12"/>
-        <text class="on-light" x="98" y="72" font-size="16" font-weight="700" text-anchor="middle">脇役は白いタイル</text>
-        <path class="s-arrow" d="M200,58 L214,66 L200,74 Z"/>
-        <rect class="s-2" x="226" y="20" width="180" height="92" rx="12"/>
-        <text class="on-light" x="316" y="72" font-size="16" font-weight="700" text-anchor="middle">段階は淡→濃</text>
-        <path class="s-arrow" d="M418,58 L432,66 L418,74 Z"/>
-        <rect class="s-deep" x="444" y="20" width="188" height="92" rx="12"/>
-        <text class="on-deep" x="538" y="72" font-size="16" font-weight="700" text-anchor="middle">主役は濃い面</text>
+      <svg class="fig-wide" viewBox="0 0 860 92" role="img" aria-label="見本の流れ図">
+        <rect class="s-tile" x="8" y="12" width="250" height="64" rx="12"/>
+        <text class="on-light" x="133" y="49" font-size="15" font-weight="700" text-anchor="middle">脇役は白いタイル</text>
+        <path class="s-arrow" d="M274,36 L288,44 L274,52 Z"/>
+        <rect class="s-2" x="304" y="12" width="250" height="64" rx="12"/>
+        <text class="on-light" x="429" y="49" font-size="15" font-weight="700" text-anchor="middle">段階は淡→濃</text>
+        <path class="s-arrow" d="M570,36 L584,44 L570,52 Z"/>
+        <rect class="s-deep" x="600" y="12" width="250" height="64" rx="12"/>
+        <text class="on-deep" x="725" y="49" font-size="15" font-weight="700" text-anchor="middle">主役は濃い面</text>
+      </svg>
+      <svg class="fig-tall" viewBox="0 0 340 236" role="img" aria-label="見本の流れ図（スマホ）">
+        <rect class="s-tile" x="8" y="8" width="324" height="52" rx="12"/>
+        <text class="on-light" x="170" y="39" font-size="14" font-weight="700" text-anchor="middle">脇役は白いタイル</text>
+        <path class="s-arrow" d="M162,70 L178,70 L170,82 Z"/>
+        <rect class="s-2" x="8" y="92" width="324" height="52" rx="12"/>
+        <text class="on-light" x="170" y="123" font-size="14" font-weight="700" text-anchor="middle">段階は淡→濃</text>
+        <path class="s-arrow" d="M162,154 L178,154 L170,166 Z"/>
+        <rect class="s-deep" x="8" y="176" width="324" height="52" rx="12"/>
+        <text class="on-deep" x="170" y="207" font-size="14" font-weight="700" text-anchor="middle">主役は濃い面</text>
       </svg>
       <figcaption>図の題</figcaption>
     </figure>

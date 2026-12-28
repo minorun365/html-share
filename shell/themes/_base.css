@@ -13,17 +13,53 @@ html body::before {
   background: var(--t-wash);
 }
 
-/* ── 上バー：帯をやめ、地と同じ色の半透明。スクロールした中身が下へ潜るときだけ淡く隠す ── */
-html body .topbar, html body .top {
-  background: var(--t-bar) !important;
-  color: var(--t-title);
-  box-shadow: inset 0 -1px 0 var(--t-bar-line);
+/* ── 上バー：板も線も置かず、下を通る中身を上ほど強くぼかして透かす（全画面） ──
+   ぼかしは 2px・5px・9px の3枚を重ね、下端へ向かって0にする。
+   チップが何段に折り返しても最後の段までぼかすため、消え始める位置は下端からの長さで決める。
+   ⚠️ backdrop-filter を .topbar 自身に付けない。中の position: fixed のメニューの基準が画面から上バーへ変わる。 */
+html body .topbar, html body .top { background: transparent !important; color: var(--t-title); box-shadow: none; }
+html body .top { position: sticky; top: 0; z-index: 12; }
+/* オフラインと試し版は、元の画面が濃い帯に白い文字の作りなので、題名・リンク・タブの文字色も合わせる */
+html body .top :is(.kicker, h1, a, button) { color: var(--t-title); }
+html body .top h1 { font-family: var(--t-head); font-weight: var(--t-head-weight); }
+html body .top .tabs button[aria-selected="true"] { border-bottom-color: var(--t-link); }
+html body .actions button.primary { background: var(--t-cta); border-color: transparent; box-shadow: var(--t-cta-shadow); }
+html body :is(.topbar, .top)::before, html body :is(.topbar, .top)::after, html body :is(.topbar-inner, .top-in)::before {
+  content: ""; position: absolute; inset: 0 0 -1.6rem; z-index: -1; pointer-events: none;
 }
-@media (min-width: 46.0625rem) {
-  html body .topbar, html body .top {
-    -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4);
+html body :is(.topbar, .top)::before {
+  -webkit-backdrop-filter: blur(2px) saturate(1.3); backdrop-filter: blur(2px) saturate(1.3);
+  -webkit-mask: linear-gradient(#000 max(60%, 100% - 3.2rem), transparent); mask: linear-gradient(#000 max(60%, 100% - 3.2rem), transparent);
+}
+html body :is(.topbar, .top)::after {
+  -webkit-backdrop-filter: blur(5px) saturate(1.3); backdrop-filter: blur(5px) saturate(1.3);
+  -webkit-mask: linear-gradient(#000 max(35%, 100% - 5.2rem), transparent max(82%, 100% - 1.4rem)); mask: linear-gradient(#000 max(35%, 100% - 5.2rem), transparent max(82%, 100% - 1.4rem));
+}
+html body :is(.topbar-inner, .top-in)::before {
+  background: linear-gradient(color-mix(in srgb, var(--t-base) 45%, transparent), transparent 75%);
+  -webkit-backdrop-filter: blur(9px) saturate(1.3); backdrop-filter: blur(9px) saturate(1.3);
+  -webkit-mask: linear-gradient(#000 max(10%, 100% - 7.1rem), transparent max(62%, 100% - 3rem)); mask: linear-gradient(#000 max(10%, 100% - 7.1rem), transparent max(62%, 100% - 3rem));
+}
+/* スマホは時計の行が --t-base の1色で塗られる。帯の上端を同じ色から始めて、背景のグラデとの境目を線に見せない */
+@media (max-width: 46rem) {
+  html body .top::before { background: linear-gradient(var(--t-base) var(--safe-top-inset, 0px), transparent calc(var(--safe-top-inset, 0px) + 3rem)); }
+  html body :is(.topbar-inner, .top-in)::before {
+    background: linear-gradient(var(--t-base) var(--safe-top-inset, 0px), color-mix(in srgb, var(--t-base) 45%, transparent) calc(var(--safe-top-inset, 0px) + 1.75rem), transparent 75%);
   }
 }
+/* 勢いよく先頭へ戻すと、iPhone は上バーごと画面を下へ引き伸ばす。バーの上に背景の色だまりがのぞくと、
+   時計の行（--t-base の1色）との間が割れて見えるので、同じ色をバーの上へ1画面分つなげ、下端はバーの中でなだらかに消す */
+@media (max-width: 46rem) {
+  html body :is(.topbar-inner, .top-in)::after {
+    content: ""; position: absolute; z-index: -1; left: 0; right: 0; top: -100vh; height: calc(100vh + 3rem); pointer-events: none;
+    background: linear-gradient(var(--t-base) calc(100% - 2.9rem), color-mix(in srgb, var(--t-base) 45%, transparent) calc(100% - 1.4rem), transparent);
+  }
+}
+/* 下を文字が通っても読めるように、題名と記号の周りを光らせる（絞り込みチップの地は下の節で濃くする）。
+   白く光らせると背景の濃い所で文字の周りが白く抜けて見えるので、色は背景に近い --t-halo をテーマごとに決める */
+html body .topbar .brand span, html body .top h1 { text-shadow: 0 0 5px var(--t-halo, #fff), 0 0 12px var(--t-halo, #fff); }
+html body .topbar-inner .tb-btn svg, html body #search-toggle svg { filter: drop-shadow(0 0 4px var(--t-halo, #fff)); }
+
 html body .brand { color: var(--t-title); font-family: var(--t-head); font-weight: var(--t-head-weight); }
 html body .brand::before {
   content: ""; flex: none; width: .3rem; height: 1.15rem; border-radius: .2rem; background: var(--t-mark-v);
@@ -47,6 +83,10 @@ html body .chip .n.soon { color: var(--gold-deep); }
 html body .chip.on { background: var(--t-chip-on); color: #fff; box-shadow: var(--t-cta-shadow); }
 html body .chip.on .n, html body .chip.on .n.soon { color: rgba(255, 255, 255, .86); }
 html body .chip.chip-fold { background: transparent; box-shadow: inset 0 0 0 1px var(--t-line); color: var(--sub); opacity: 1; }
+/* 上バーの中は下のカードが透けるので、選んでいないチップの地を濃くする */
+html body .topbar .chip:not(.on) { background: rgba(255, 255, 255, .88); }
+/* スマホのチップは横スクロールの枠で下が切れる。影を枠の余白（.85rem）に収める */
+html body .topbar .chip.on { box-shadow: 0 3px 10px rgba(14, 40, 110, .2); }
 
 /* ── 日付と節の区切り ── */
 html body .dhead, html body .section-head { color: var(--t-title); }

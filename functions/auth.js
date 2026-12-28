@@ -34,8 +34,10 @@ import cf from 'cloudfront';
 // publish（scripts/sync-owners.mjs）が更新する
 var owners = cf.kvs();
 var SHARE_KEY = '__SHARE_KEY__';
+// 本人のログインと閲覧面への受け渡しの鍵。共有URLの鍵とは別（分けていないインスタンスでは同じ値が入る）
+var SESSION_KEY = '__SESSION_KEY__';
 // 署名鍵を替えたインスタンス（インスタンスの .signing-key）だけ、替える前の鍵（.share-salt）で署名した共有URLを通す。
-// 通すのは、期限が OLD_SHARE_UNTIL（替えた日から30日＋1時間）までのURLだけ。共有URLの期限は最長30日なので、
+// 通すのは、期限が OLD_SHARE_UNTIL（替えた日から90日＋1時間）までのURLだけ。共有URLの期限は最長90日なので、
 // 替える前に配ったURLはすべてこの範囲に入る。それより先の期限のURLは、古い鍵では新しく作れない。
 // 期限が切れたあとは「もう一度見たい」の画面へ送るだけで、ページは開かない。
 // 本人のログイン・閲覧用 Cookie・受け渡しは、古い鍵では通さない。替えていないインスタンスでは空で、何も通さない
@@ -108,7 +110,7 @@ function hasSession(request, cookieName, prefix) {
   if (!isFinite(expiresAt) || expiresAt <= Math.floor(Date.now() / 1000)) return false;
 
   var expected = crypto
-    .createHmac('sha256', SHARE_KEY)
+    .createHmac('sha256', SESSION_KEY)
     .update(prefix + ':v1:' + expiresRaw)
     .digest('hex');
   return match[2] === expected;
@@ -172,16 +174,33 @@ async function isRevoked(slug) {
 
 /**
  * 期限切れの共有URLを本人が延ばしたか（KeyValueStore の ex:<範囲>:<元の期限>:<slug> に延ばした期限）。
- * 延ばせるのも最長30日なので、それより先の値は通さない
+ * 延ばせるのも最長90日なので、それより先の値は通さない
  */
 async function isExtended(mode, expiresRaw, slug, now) {
   try {
     // CloudFront Functions は引数の中の await を書けない（SyntaxError: await in arguments）。いったん変数へ受ける
     var raw = await owners.get('ex:' + mode + ':' + expiresRaw + ':' + slug);
     var until = parseInt(raw, 10);
-    return isFinite(until) && until > now && until <= now + 30 * 86400 + 3600;
+    return isFinite(until) && until > now && until <= now + 90 * 86400 + 3600;
   } catch (e) {
     return false;
+  }
+}
+
+/**
+ * 共有URLを配ったページを別の共有くんへ移したとき、転送先（KeyValueStore の fw:<範囲>:<元の期限>:<slug>）。
+ * 値は「<転送をやめる時刻> <転送先の https URL>」。転送先は持ち主側で発行し直した共有URLで、期限は最長90日
+ */
+async function forwardOf(mode, expiresRaw, slug, now) {
+  try {
+    var raw = await owners.get('fw:' + mode + ':' + expiresRaw + ':' + slug);
+    var parts = String(raw).split(' ');
+    var until = parseInt(parts[0], 10);
+    var target = parts[1] || '';
+    if (!(isFinite(until) && until > now && until <= now + 90 * 86400 + 3600)) return null;
+    return /^https:\/\/[a-z0-9.-]+\/s\/[ip]\/[0-9]{10}\/[a-f0-9]{64}\/[a-z0-9-]+\/index\.html$/.test(target) ? target : null;
+  } catch (e) {
+    return null;
   }
 }
 
@@ -297,6 +316,7 @@ function isCrawler(request) {
  * ⚠️ ここへページ名・案件名・更新日を足さないこと。User-Agent は誰でも名乗れるので、
  *    足した情報はそのまま「URLを持っている人なら誰でも読めるもの」になる。
  *    出してよいのは、アプリ名・社内限定である事実・開き方・共通画像の4つだけ
+ *    。
  */
 function ogpStub() {
   var title = '# HTML共有くん｜社内限定リンク';
@@ -423,17 +443,26 @@ async function handleTimedShare(request, viewerIp) {
     // 本人が延ばした URL は、配ったURLのまま延ばした期限まで通す（pages.yaml の extend:）
     var extended = await isExtended(mode, expiresRaw, slug, now);
     if (!extended) {
+      // 別の共有くんへ移したページは、持ち主側で発行し直した共有URLへ送る（scripts/share-forward.mjs）
+      var forward = await forwardOf(mode, expiresRaw, slug, now);
+      if (forward) return redirectTo(forward);
       return redirectTo('/auth/reshare?u=' + mode + '/' + expiresRaw + '/' + signature + '/' + slug);
     }
-  } else if (expiresAt > now + 30 * 86400 + 3600) {
-    // 期限は最長30日（2026-10-29 決定）。鍵を持つ画面やCLIの書き換えで長い期限を作られても通さない。
+  } else if (expiresAt > now + 90 * 86400 + 3600) {
+    // 期限は最長90日。鍵を持つ画面やCLIの書き換えで長い期限を作られても通さない。
     // 発行から入口までの時計のずれを見て1時間だけ余裕を持たせる
-    return deny('この共有URLは有効期限の上限（30日）を超えています。');
+    return deny('この共有URLは有効期限の上限（90日）を超えています。');
   }
 
   // 期限前でも、pages.yaml で revoke: true にしたページの共有URLは全部止める
   if (await isRevoked(slug)) {
     return deny('この共有URLは無効になりました。');
+  }
+
+  // 期限前に別の共有くんへ移したページも、配ったURLのまま持ち主側の共有URLへ送る
+  if (expiresAt > now) {
+    var moved = await forwardOf(mode, expiresRaw, slug, now);
+    if (moved) return redirectTo(moved);
   }
 
   if (mode === 'i' && !isOwner(request) && !isMe(request) && !isInternalIp(viewerIp)
@@ -449,6 +478,19 @@ async function handleTimedShare(request, viewerIp) {
 }
 
 // @split-drop-end
+/**
+ * リンクプレビューの画像を LINE にだけ横長で返す。
+ * 基本は正方形（X と PC の Slack で小さいカードになる）。LINE のカードは枠が横長で、正方形だと左右がグレーで埋まる。
+ * LINE は画像も facebookexternalhit/1.1;line-poker/1.0 と名乗って取りに来る。
+ */
+function ogImage(request) {
+  var ua = request.headers && request.headers['user-agent'];
+  if (ua && /line-poker/i.test(ua.value)) {
+    request.uri = request.uri.replace(/^\/og\/(card|internal)\.jpg$/, '/og/$1-line.jpg');
+  }
+  return request;
+}
+
 async function handler(event) {
   var request = event.request;
   var uri = request.uri;
@@ -491,7 +533,7 @@ async function handler(event) {
 // @split-drop-end
   // 2. リンクプレビュー用の画像。クローラーは認証を持たないので素通しする。
   if (uri.indexOf(OG_PREFIX) === 0) {
-    return request;
+    return ogImage(request);
   }
 
   // 2-1. アイコン。ホーム画面に追加する処理は Cookie を持たないことがある（ICON_PREFIX 参照）

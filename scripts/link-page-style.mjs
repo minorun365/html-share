@@ -7,6 +7,8 @@
 // 埋め込みの見分け方は refresh-brief-css.mjs と同じ：いまの版・古い版（page-style/history/）の完全一致、
 // それ以外は先頭と「ここまで」の印で囲った範囲。見分けられないページと v1 のページには触らない。
 // 古い版を埋め込んだページも、配る写しではいまの版を読む（refresh-brief-css.mjs で差し替えたのと同じ見た目になる）。
+import { hasMarker, NO_MARKER, plainBlockBoldCss } from './refresh-brief-css.mjs';
+
 export const STYLE_URL = '/brief.css';
 export const STYLE_LINK = `<link rel="stylesheet" href="${STYLE_URL}">`;
 const START = '/* ══ 共有くんのページの既定スタイルシート v2';
@@ -41,7 +43,8 @@ export function linkPageStyle(html, { current, olds }) {
   if (styleOpen < 0 || styleClose < 0 || html.slice(styleOpen, range[0]).includes('</style>')) return { status: 'unknown', html };
   const openEnd = html.indexOf('>', styleOpen) + 1;
   // ページ固有の規則は <style> に残し、参照をその前に置く（既定 → ページ固有の順を保つ）
-  const rest = (html.slice(openEnd, range[0]) + html.slice(range[1], styleClose)).trim();
+  const own = plainBlockBoldCss(html.slice(openEnd, range[0]) + html.slice(range[1], styleClose)).trim();
+  const rest = hasMarker(html.slice(...range)) ? own : `${NO_MARKER}\n${own}`.trim();
   const style = rest ? `${html.slice(styleOpen, openEnd)}\n${rest}\n</style>` : '';
   return {
     status: 'linked',

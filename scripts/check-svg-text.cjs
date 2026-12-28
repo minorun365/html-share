@@ -21,6 +21,12 @@ small.push(...await pg.evaluate((W)=>[...document.querySelectorAll('svg')].map((
   if(drawn<w*.8)return `⚠ ${W}px幅で図${si+1}が枠の幅${Math.round(w)}pxのうち${Math.round(drawn)}pxしか使っていない（縦長の viewBox が高さで頭打ち）。その幅向けに横長の図を描く`;
   const fs=Math.min(...[...svg.querySelectorAll('text')].map(t=>parseFloat(getComputedStyle(t).fontSize)||99));
   const px=fs*k,lim=W<500?11:12;return isFinite(px)&&px<lim?`⚠ ${W}px幅で図${si+1}の文字が${px.toFixed(1)}px（viewBox ${Math.round(vb.width)}を${Math.round(drawn)}pxに縮めて描いている）。PC用とスマホ用の図を描き分けて、viewBoxの幅を描画幅に合わせる`:null}).filter(Boolean),W));
+// ⑪ 図の文字が本文より大きい（描かれた実寸の中央値が本文の1.2倍超）。文字サイズを g・CSS で決めた図とスマホ用の図は、check:brief-style の静的な検査では見えない
+r.push(...await pg.evaluate((W)=>{const base=parseFloat(getComputedStyle(document.querySelector('.wrap')||document.body).fontSize)||15.5;
+  return [...document.querySelectorAll('.fig svg')].map((svg)=>{const vb=svg.viewBox.baseVal,b=svg.getBoundingClientRect();if(!vb||!vb.width||b.width<200)return null;
+    const k=Math.min(b.width/vb.width,b.height/vb.height),z=[];svg.querySelectorAll('text').forEach(t=>{const px=parseFloat(getComputedStyle(t).fontSize)*k;for(let i=0;i<Math.min(t.textContent.trim().length,40);i++)z.push(px)});
+    if(z.length<6)return null;z.sort((x,y)=>x-y);const m=z[Math.floor(z.length/2)];
+    return m>base*1.2?`${W}px幅で図「${svg.getAttribute('aria-label')||''}」の文字が${m.toFixed(1)}px（本文は${base}px）で大きすぎる。viewBox の幅を描画幅（PCは860、スマホは310前後）に合わせ、文字を15前後で描き直す`:null}).filter(Boolean)},W));
 // 切り替え式のページ（タブ・枠の出し分け）は、隠れている図の寸法が取れず検査を素通りする。文字のある図は、祖先の display:none を外してから測る
 await pg.evaluate(()=>{document.querySelectorAll('svg').forEach(svg=>{if(!svg.querySelector('text'))return;let e=svg;while(e&&e!==document.documentElement){if(getComputedStyle(e).display==='none')e.style.setProperty('display','block','important');e=e.parentElement}})});
 r.push(...await pg.evaluate(()=>{

@@ -35,7 +35,7 @@ import cf from 'cloudfront';
 var owners = cf.kvs();
 var SHARE_KEY = '__SHARE_KEY__';
 // 署名鍵を替えたインスタンス（インスタンスの .signing-key）だけ、替える前の鍵（.share-salt）で署名した共有URLを通す。
-// 通すのは、期限が OLD_SHARE_UNTIL（替えた日から30日＋1時間）までのURLだけ。共有URLの期限は最長30日なので、
+// 通すのは、期限が OLD_SHARE_UNTIL（替えた日から90日＋1時間）までのURLだけ。共有URLの期限は最長90日なので、
 // 替える前に配ったURLはすべてこの範囲に入る。それより先の期限のURLは、古い鍵では新しく作れない。
 // 期限が切れたあとは「もう一度見たい」の画面へ送るだけで、ページは開かない。
 // 本人のログイン・閲覧用 Cookie・受け渡しは、古い鍵では通さない。替えていないインスタンスでは空で、何も通さない
@@ -187,9 +187,26 @@ async function isExtended(mode, expiresRaw, slug, now) {
   try {
     var raw = await owners.get('ex:' + mode + ':' + expiresRaw + ':' + slug);
     var until = parseInt(raw, 10);
-    return isFinite(until) && until > now && until <= now + 30 * 86400 + 3600;
+    return isFinite(until) && until > now && until <= now + 90 * 86400 + 3600;
   } catch (e) {
     return false;
+  }
+}
+
+/**
+ * 共有URLを配ったページを別の共有くんへ移したとき、転送先（KeyValueStore の fw:<範囲>:<元の期限>:<slug>）。
+ * 値は「<転送をやめる時刻> <転送先の https URL>」。転送先は持ち主側で発行し直した共有URLで、期限は最長90日
+ */
+async function forwardOf(mode, expiresRaw, slug, now) {
+  try {
+    var raw = await owners.get('fw:' + mode + ':' + expiresRaw + ':' + slug);
+    var parts = String(raw).split(' ');
+    var until = parseInt(parts[0], 10);
+    var target = parts[1] || '';
+    if (!(isFinite(until) && until > now && until <= now + 90 * 86400 + 3600)) return null;
+    return /^https:\/\/[a-z0-9.-]+\/s\/[ip]\/[0-9]{10}\/[a-f0-9]{64}\/[a-z0-9-]+\/index\.html$/.test(target) ? target : null;
+  } catch (e) {
+    return null;
   }
 }
 
@@ -306,13 +323,22 @@ async function handleTimedShare(request, viewerIp) {
     var extended = await isExtended(mode, expiresRaw, slug, now);
     if (!extended) {
       // 「もう一度見たい」の画面と受け口は、管理面のログイン係の Lambda（auth-handler.mjs の reshare）
+      // 別の共有くんへ移したページは、持ち主側で発行し直した共有URLへ送る（scripts/share-forward.mjs）
+      var forward = await forwardOf(mode, expiresRaw, slug, now);
+      if (forward) return redirectTo(forward);
       return redirectTo(ADMIN_ORIGIN + '/auth/reshare?u=' + mode + '/' + expiresRaw + '/' + signature + '/' + slug);
     }
-  } else if (expiresAt > now + 30 * 86400 + 3600) {
-    return deny('この共有URLは有効期限の上限（30日）を超えています。');
+  } else if (expiresAt > now + 90 * 86400 + 3600) {
+    return deny('この共有URLは有効期限の上限（90日）を超えています。');
   }
 
   if (await isRevoked(slug)) return deny('この共有URLは無効になりました。');
+
+  // 期限前に別の共有くんへ移したページも、配ったURLのまま持ち主側の共有URLへ送る
+  if (expiresAt > now) {
+    var moved = await forwardOf(mode, expiresRaw, slug, now);
+    if (moved) return redirectTo(moved);
+  }
 
   // 共有URLの判定では閲覧用 Cookie を見ない。社内限定リンクは本人でも社内IPからだけ開ける。
   // 本人が社外から見るときは、本人のURL（/<ページ>/）を開く
@@ -323,6 +349,19 @@ async function handleTimedShare(request, viewerIp) {
   }
 
   request.uri = ((await isMePage(slug)) ? ME_STORE : '') + '/pages/' + slug + rest;
+  return request;
+}
+
+/**
+ * リンクプレビューの画像を LINE にだけ横長で返す。
+ * 基本は正方形（X と PC の Slack で小さいカードになる）。LINE のカードは枠が横長で、正方形だと左右がグレーで埋まる。
+ * LINE は画像も facebookexternalhit/1.1;line-poker/1.0 と名乗って取りに来る。
+ */
+function ogImage(request) {
+  var ua = request.headers && request.headers['user-agent'];
+  if (ua && /line-poker/i.test(ua.value)) {
+    request.uri = request.uri.replace(/^\/og\/(card|internal)\.jpg$/, '/og/$1-line.jpg');
+  }
   return request;
 }
 
@@ -340,7 +379,7 @@ async function handler(event) {
     uri = request.uri;
   }
 
-  if (uri.indexOf(OG_PREFIX) === 0) return request;
+  if (uri.indexOf(OG_PREFIX) === 0) return ogImage(request);
   if (uri.indexOf(ICON_PREFIX) === 0 || ICON_ROOT.test(uri)) return request;
   if (SHELL_SCRIPTS.indexOf(uri) !== -1) return request;
 

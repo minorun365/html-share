@@ -26,7 +26,7 @@ export function loadAuthFunction({
   emails = { work: 'work@example.com', me: 'me@example.com' },
   guests = ['guest1'], altHosts = ['d111.cloudfront.net'],
   shareOrigin = 'https://d000.cloudfront.net', networkLabel = '', legacyRedirect = null, openInternalShares = [],
-  contentOrigin = null, oldShareKey = '', oldShareUntil = 0,
+  contentOrigin = null, sessionKey = shareKey, oldShareKey = '', oldShareUntil = 0,
 }) {
   let template = readFileSync(path.join(ROOT, 'functions', 'auth.js'), 'utf8');
   // 閲覧面を分けたインスタンス（lib/my-briefs-stack.ts の withContentSplit と同じ組み立て）
@@ -45,6 +45,7 @@ export function loadAuthFunction({
   }
   const source = template
     .replaceAll('__SHARE_KEY__', shareKey)
+    .replaceAll('__SESSION_KEY__', sessionKey)
     .replaceAll('__OLD_SHARE_KEY__', oldShareKey)
     .replaceAll('__OLD_SHARE_UNTIL__', String(oldShareUntil))
     .replaceAll('__RANGES__', JSON.stringify(ranges))

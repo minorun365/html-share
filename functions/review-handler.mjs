@@ -15,7 +15,9 @@ import {
 } from '@aws-sdk/client-s3';
 import { createPresignedPost } from '@aws-sdk/s3-presigned-post';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { handleAppsRequest } from './apps-api.mjs';
 import { handleMemoRequest } from './memo-api.mjs';
+import { queryAll } from './query-all.mjs';
 import { attachableBatch, handleUploadsRequest, linkBatchToTask } from './uploads-api.mjs';
 
 const documentClient = DynamoDBDocumentClient.from(new DynamoDBClient({}), {
@@ -73,8 +75,23 @@ const PREFERENCES_KEY = { pk: 'OWNER', sk: 'PREFERENCES' };
 // 個人アドレスでログインしたときの表示設定。既読・削除済み・最近見たページだけを持つ。
 // スター・押しピン・棚から下ろした印は仕事と共通で、仕事の項目（PREFERENCES_KEY）にだけ置く
 const PERSONAL_PREFERENCES_KEY = { pk: 'PERSONAL', sk: 'PREFERENCES' };
-/** 仕事と個人で共通に持つ表示設定の項目名 */
-const SHARED_PREFERENCE_FIELDS = ['starredSources', 'shelfDone', 'shelfAdded'];
+/** スターと押しピンの付け外しの記録（pinLog）を残す件数。週1回の見直し（scripts/pins.mjs）が読む */
+const PIN_LOG_MAX = 300;
+
+/**
+ * 画面が最後に受け取った値（base）と送ってきた値（sent）の差＝その画面での付け外しだけを、いまの値へ当てる。
+ * 丸ごと上書きすると、開きっぱなしの画面が既読を保存しただけで、ほかで付け外ししたピンが古い状態へ戻る。
+ */
+export function mergeSharedList(current, base, sent) {
+  const removed = new Set(base.filter((value) => !sent.includes(value)));
+  const added = sent.filter((value) => !base.includes(value) && !current.includes(value));
+  const list = [...current.filter((value) => !removed.has(value)), ...added];
+  const ops = [
+    ...added.map((value) => ({ value, on: true })),
+    ...current.filter((value) => removed.has(value)).map((value) => ({ value, on: false })),
+  ];
+  return { list, ops };
+}
 // DynamoDB の1項目は400KBまで。ページの進捗は数十KBに収まる想定で、余裕を残して切る
 const PAGE_STATE_MAX_CHARS = 200_000;
 // 本人がスマホから起票した依頼の持ち主。特定のMacに紐づけないので、
@@ -259,6 +276,24 @@ function cleanSourceList(value, name, maxItems) {
   return items;
 }
 
+// 端末から端末へ渡すカード。立てた端末と受け取る端末が違うので、登録済みのどの端末からも読めて閉じられるようにする
+const HANDOFF_SESSIONS = new Set([
+  'routine-handoff', 'routine-handoff-auto', 'handoff-recipe', 'handoff-recipe-failed', 'personal-sign', 'handoff-stop',
+]);
+// 端末のトークンの期限。長く使わない端末や、控えが漏れたトークンをいつまでも通さない
+const DEVICE_TTL_DAYS = 180;
+// 新しい端末が登録されたことの知らせ。登録した端末自身が、本人の見る前に閉じられないようにする
+const DEVICE_NOTICE_SESSION = 'routine-device-added';
+
+function deviceExpiry(item) {
+  return Math.floor(Date.parse(item.createdAt) / 1000) + DEVICE_TTL_DAYS * 24 * 60 * 60;
+}
+
+function visibleTo(device, task) {
+  return task.deviceId === device.id || task.deviceId === OWNER_DEVICE_ID || task.deviceId === MEMBER_DEVICE_ID
+    || HANDOFF_SESSIONS.has(task.sessionId);
+}
+
 function publicTask(item) {
   if (!item) return null;
   const {
@@ -315,6 +350,7 @@ export function createReviewHandler({
   appOrigin = () => required('APP_ORIGIN'),
   altOrigins = envAltOrigins,
   uploadStore = defaultUploadStore(),
+  appsDashboard = () => process.env.APPS_DASHBOARD === '1',
 } = {}) {
   async function owner(event) {
     const key = await getSigningKey();
@@ -353,7 +389,10 @@ export function createReviewHandler({
       ConsistentRead: true,
     }));
     if (!result.Item || result.Item.revokedAt) return null;
-    return { id: hash, name: result.Item.name ?? 'Claude Code' };
+    // 登録日が読めない端末（NaN）も通さない
+    const expiresAt = deviceExpiry(result.Item);
+    if (!(expiresAt > now())) return null;
+    return { id: hash, name: result.Item.name ?? 'Claude Code', expiresAt };
   }
 
   async function getTask(id) {
@@ -380,6 +419,8 @@ export function createReviewHandler({
         const deviceToken = random(32).toString('base64url');
         const deviceId = tokenHash(deviceToken);
         const codeHash = tokenHash(code);
+        const claimedIso = new Date(timestamp * 1000).toISOString();
+        const noticeId = uuid();
 
         await ddb.send(new TransactWriteCommand({
           TransactItems: [
@@ -400,9 +441,33 @@ export function createReviewHandler({
                   pk: 'DEVICE',
                   sk: deviceId,
                   name: deviceName,
-                  createdAt: new Date(timestamp * 1000).toISOString(),
+                  createdAt: claimedIso,
                 },
                 ConditionExpression: 'attribute_not_exists(pk)',
+              },
+            },
+            {
+              Put: {
+                TableName: tableName(),
+                Item: {
+                  pk: TASK_PK,
+                  sk: noticeId,
+                  id: noticeId,
+                  source: 'claude-code',
+                  deviceId: MEMBER_DEVICE_ID,
+                  sessionId: DEVICE_NOTICE_SESSION,
+                  title: `新しい端末「${deviceName}」が登録されました`,
+                  question: '自分で登録したなら「済んだ」を押してください。覚えがなければ、この端末の登録を消すよう依頼を送ってください。',
+                  target: '',
+                  gist: '',
+                  context: `登録した時刻：${claimedIso}（UTC）\n端末の番号：${deviceId.slice(0, 12)}\n${DEVICE_TTL_DAYS}日で期限が切れます。`,
+                  recommendation: '',
+                  kind: 'todo',
+                  status: 'waiting',
+                  createdAt: claimedIso,
+                  updatedAt: claimedIso,
+                  expiresAt: timestamp + TASK_TTL_SECONDS,
+                },
               },
             },
           ],
@@ -468,33 +533,35 @@ export function createReviewHandler({
         const readMarks = cleanReadMarks(body.readMarks, 800);
         // 共通の項目は仕事の項目から読む。送られてこなかった項目は保存済みの値を消さない
         // （棚の項目を知らない古いシェル、保存値をまだ読み込めていない画面の PUT で消えないように）
-        let current = null;
-        const readShared = async () => {
-          current ??= (await ddb.send(new GetCommand({
-            TableName: tableName(),
-            Key: PREFERENCES_KEY,
-            ConsistentRead: true,
-          }))).Item ?? {};
-          return current;
-        };
-        const starredSources = body.starredSources === undefined
-          ? ((await readShared()).starredSources ?? [])
-          : cleanSourceList(body.starredSources, 'スター', 200);
-        const shelfDone = body.shelfDone === undefined
-          ? ((await readShared()).shelfDone ?? [])
-          : cleanSourceList(body.shelfDone, '棚から下ろした項目', 300);
-        const shelfAdded = body.shelfAdded === undefined
-          ? ((await readShared()).shelfAdded ?? [])
-          : cleanSourceList(body.shelfAdded, '進行中へ足したテーマ', 100);
+        const current = (await ddb.send(new GetCommand({
+          TableName: tableName(),
+          Key: PREFERENCES_KEY,
+          ConsistentRead: true,
+        }))).Item ?? {};
         const updatedAt = new Date(timestamp * 1000).toISOString();
+        const pinLog = [...(current.pinLog ?? [])];
+        const sharedList = (field, name, max) => {
+          const saved = current[field] ?? [];
+          if (body[field] === undefined) return saved;
+          const sent = cleanSourceList(body[field], name, max);
+          // base の無い PUT（前の版の画面）は今までどおり上書きし、本人の操作とは断定できないので記録しない
+          if (body.base?.[field] === undefined) return sent;
+          const { list, ops } = mergeSharedList(saved, cleanSourceList(body.base[field], name, max), sent);
+          for (const op of ops) pinLog.push({ at: updatedAt, field, ...op });
+          return list.slice(0, max);
+        };
+        const starredSources = sharedList('starredSources', 'スター', 200);
+        const shelfDone = sharedList('shelfDone', '棚から下ろした項目', 300);
+        const shelfAdded = sharedList('shelfAdded', '進行中へ足したテーマ', 100);
         const shared = { starredSources, shelfDone, shelfAdded };
+        const sharedFields = { ...shared, ...(pinLog.length ? { pinLog: pinLog.slice(-PIN_LOG_MAX) } : {}) };
         if (preferencesKey === PREFERENCES_KEY) {
           await ddb.send(new PutCommand({
             TableName: tableName(),
-            Item: { ...preferencesKey, recentSources, hiddenSources, readMarks, ...shared, updatedAt },
+            Item: { ...preferencesKey, recentSources, hiddenSources, readMarks, ...sharedFields, updatedAt },
           }));
         } else {
-          // 個人の一覧から：自分の項目には既読などだけを書き、共通の項目は仕事の項目のその3つだけを書き換える
+          // 個人の一覧から：自分の項目には既読などだけを書き、共通の項目は仕事の項目のその分だけを書き換える
           await ddb.send(new PutCommand({
             TableName: tableName(),
             Item: { ...preferencesKey, recentSources, hiddenSources, readMarks, updatedAt },
@@ -502,9 +569,9 @@ export function createReviewHandler({
           await ddb.send(new UpdateCommand({
             TableName: tableName(),
             Key: PREFERENCES_KEY,
-            UpdateExpression: `SET ${SHARED_PREFERENCE_FIELDS.map((f) => `#${f} = :${f}`).join(', ')}`,
-            ExpressionAttributeNames: Object.fromEntries(SHARED_PREFERENCE_FIELDS.map((f) => [`#${f}`, f])),
-            ExpressionAttributeValues: Object.fromEntries(SHARED_PREFERENCE_FIELDS.map((f) => [`:${f}`, shared[f]])),
+            UpdateExpression: `SET ${Object.keys(sharedFields).map((f) => `#${f} = :${f}`).join(', ')}`,
+            ExpressionAttributeNames: Object.fromEntries(Object.keys(sharedFields).map((f) => [`#${f}`, f])),
+            ExpressionAttributeValues: Object.fromEntries(Object.entries(sharedFields).map(([f, value]) => [`:${f}`, value])),
           }));
         }
         return json(200, { starredSources, recentSources, hiddenSources, readMarks, shelfDone, shelfAdded, updatedAt });
@@ -515,29 +582,28 @@ export function createReviewHandler({
         const currentDevice = isOwner ? null : await device(event);
         if (!isOwner && !currentDevice) return json(401, { error: '認証できませんでした' });
 
-        const result = await ddb.send(new QueryCommand({
+        const rows = await queryAll(ddb, QueryCommand, {
           TableName: tableName(),
           KeyConditionExpression: 'pk = :pk',
           ExpressionAttributeValues: { ':pk': TASK_PK },
           ConsistentRead: true,
-          Limit: 200,
-        }));
+        });
         const sessionId = cleanText(event.queryStringParameters?.sessionId, 'セッションID', 160);
         const status = cleanText(event.queryStringParameters?.status, '状態', 20);
-        const items = (result.Items ?? [])
+        const items = rows
           // 本人起票の依頼（deviceId が OWNER）は、どのMacから見ても自分宛として扱う。
           // 投稿時点では、どのMacが拾いに来るか決まっていないため。
           // 名簿への閲覧リクエスト（deviceId が MEMBER）も、どのMacの受付からも見えるようにする。
           // 見えないと承認しても /inbox が拾えず「Macでの取り込み待ち」のまま残る
-          .filter((item) => isOwner
-            || item.deviceId === currentDevice.id
-            || item.deviceId === OWNER_DEVICE_ID
-            || item.deviceId === MEMBER_DEVICE_ID)
+          .filter((item) => isOwner || visibleTo(currentDevice, item))
           .filter((item) => !sessionId || item.sessionId === sessionId)
           .filter((item) => !status || item.status === status)
           .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
           .map(publicTask);
-        return json(200, { items });
+        return json(200, {
+          items,
+          ...(currentDevice ? { deviceExpiresAt: new Date(currentDevice.expiresAt * 1000).toISOString() } : {}),
+        });
       }
 
       // 起票は2方向ある。Macからは「Claudeからの確認」、ブラウザからは
@@ -646,10 +712,10 @@ export function createReviewHandler({
         const task = await getTask(complete[1]);
         // 本人起票の依頼と、名簿・再閲覧のリクエスト（MEMBER）は持ち主を固定していないので、どのMacからでも閉じられる。
         // 一覧では見えるのに閉じられないと、受付が延長を済ませてもカードが残り続ける（2026-11-27）
-        const mine = task
-          && (task.deviceId === currentDevice.id || task.deviceId === OWNER_DEVICE_ID
-            || task.deviceId === MEMBER_DEVICE_ID);
-        if (!mine) return json(404, { error: '確認事項が見つかりません' });
+        if (!task || !visibleTo(currentDevice, task)) return json(404, { error: '確認事項が見つかりません' });
+        if (task.sessionId === DEVICE_NOTICE_SESSION && task.status === 'waiting') {
+          return json(409, { error: '本人の確認が済むまで閉じられません' });
+        }
         const iso = new Date(timestamp * 1000).toISOString();
         await ddb.send(new UpdateCommand({
           TableName: tableName(),
@@ -736,6 +802,22 @@ export function createReviewHandler({
           isOwner: () => owner(event),
           getDevice: () => device(event),
           originOk: () => originIsValid(event, [appOrigin(), ...altOrigins()]),
+          json,
+        });
+      }
+
+      if (pathname === '/api/apps' || pathname.startsWith('/api/apps/')) {
+        return await handleAppsRequest({
+          method,
+          pathname,
+          body: method === 'GET' ? {} : parseBody(event),
+          timestamp,
+          ddb,
+          tableName: tableName(),
+          commands: { PutCommand, QueryCommand },
+          enabled: appsDashboard(),
+          isOwner: () => owner(event),
+          getDevice: () => device(event),
           json,
         });
       }

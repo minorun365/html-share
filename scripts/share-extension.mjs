@@ -9,8 +9,8 @@
 //           範囲/元の期限/延ばした期限（どちらも UNIX 秒）
 import { createHash } from 'node:crypto';
 
-/** 1回で延ばせる上限。共有URLの期限の上限（30日）に合わせる */
-export const EXTEND_MAX_DAYS = 30;
+/** 1回で延ばせる上限。共有URLの期限の上限（90日）に合わせる */
+export const EXTEND_MAX_DAYS = 90;
 
 export function extendKey(mode, from, slug) {
   return `ex:${mode}:${from}:${slug}`;

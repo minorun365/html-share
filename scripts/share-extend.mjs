@@ -6,9 +6,10 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { enginePath, INSTANCE_DIR } from './instance.mjs';
+import { enginePath, INSTANCE_DIR, siblingInstanceDirs } from './instance.mjs';
 import { findPage, indexIsLive, putPage, setEntryOption } from './pages-entry.mjs';
 import { EXTEND_MAX_DAYS, upsertExtend } from './share-extension.mjs';
+import { FORWARDS_FILE, readForwards, upsertForward, writeForwards } from './share-forward.mjs';
 
 const ROOT = INSTANCE_DIR;
 const args = process.argv.slice(2);
@@ -30,8 +31,54 @@ if (!(days > 0 && days <= EXTEND_MAX_DAYS)) {
 
 const hits = findPage(ROOT, slug).filter((p) => p.slug === slug);
 if (hits.length !== 1) {
-  console.error(`slug「${slug}」のページが見つかりません。`);
-  process.exit(1);
+  // 別の共有くんへ移したページは、ここで延ばしても本文が無い。持ち主側で発行し直して転送する
+  const owner = siblingInstanceDirs().find((dir) => findPage(dir, slug).some((p) => p.slug === slug));
+  if (!owner) {
+    console.error(`slug「${slug}」のページが見つかりません。`);
+    process.exit(1);
+  }
+  forwardToOwner(owner, findPage(owner, slug).find((p) => p.slug === slug));
+  process.exit(0);
+}
+
+/**
+ * 持ち主の共有くんでページを配信に残し（保管庫なら戻す）、同じ範囲の共有URLを発行し直して、
+ * このインスタンスの関所から転送する（scripts/share-forward.mjs）
+ */
+function forwardToOwner(owner, page) {
+  if (![1, 3, 7, 14, 30, 90].includes(days)) {
+    console.error('持ち主側で発行し直すので、--days は 1 / 3 / 7 / 14 / 30 / 90 のいずれかにしてください');
+    process.exit(1);
+  }
+  const env = { ...process.env, MY_BRIEFS_HOME: owner };
+  const run = (script, scriptArgs) => execFileSync('node', [enginePath('scripts', script), ...scriptArgs], { cwd: owner, env, encoding: 'utf8' });
+  const keepUntil = new Date((Math.floor(Date.now() / 1000) + days * 86400 + 86400) * 1000)
+    .toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' });
+  console.log(`↪️  ${page.title} は ${path.relative(ROOT, owner)} にあるので、そちらで発行し直して転送します`);
+  // 転送の間に保管庫へ移らないよう、転送をやめる日まで keep を付ける
+  if (page.archived) {
+    const base = JSON.parse(readFileSync(path.join(owner, 'instance.json'), 'utf8')).repoBase;
+    if (!base) {
+      console.error(`${owner} の instance.json に repoBase が無いので、保管庫から戻せません`);
+      process.exit(1);
+    }
+    run('page-put.mjs', [path.resolve(owner, base, page.source), '--keep', keepUntil]);
+  } else {
+    run('page-put.mjs', ['--state', slug, '--keep', keepUntil]);
+  }
+  const out = run('share.mjs', [slug, '--days', String(days), mode === 'p' ? '--public' : '--internal']);
+  const to = out.match(/https:\/\/[a-z0-9.-]+\/s\/[ip]\/([0-9]{10})\/[a-f0-9]{64}\/[a-z0-9-]+\/index\.html/);
+  if (!to) {
+    console.error(`持ち主側の共有URLを読み取れませんでした:\n${out}`);
+    process.exit(1);
+  }
+  const until = Number(to[1]);
+  writeForwards(ROOT, upsertForward(readForwards(ROOT), { mode, from, slug, until, to: to[0], owner: path.relative(ROOT, owner) }));
+  execFileSync('node', [enginePath('scripts', 'sync-owners.mjs')], { cwd: ROOT, stdio: 'inherit', env: { ...process.env, MY_BRIEFS_HOME: ROOT } });
+  const label = new Intl.DateTimeFormat('ja-JP', {
+    timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit',
+  }).format(new Date(until * 1000));
+  console.log(`⏳ 配ったURLを ${label} まで ${to[0]} へ転送します（${FORWARDS_FILE}）`);
 }
 const page = hits[0];
 // 保管庫のページも、extend: を書けば延長の間は配信へ戻る（retention.mjs の keepReason）

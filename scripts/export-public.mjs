@@ -7,9 +7,9 @@
 //
 // 書き出すのは git が管理しているファイルのうち、EXCLUDE に当たらないもの。履歴は持っていかない
 // （公開リポジトリは、掃除を終えた時点の1コミットから始める）。
-// 止める語は public-gate.json（{ "words": [...], "patterns": [...] }）。社名・社内の呼び名・個人のドメインなど。
+// 止める語は public-gate.json（{ "words": [...], "patterns": [...], "replace": [...] }）。社名・社内の呼び名・個人のドメインなど。
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -22,6 +22,16 @@ const ENGINE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const EXCLUDE = [/^docs\//, /^public-gate\.json$/, /^page-style\/history\//, /^public-files\//];
 const OVERLAY = 'public-files/';
 const TEXT = /\.(mjs|cjs|js|ts|json|md|sh|py|css|html|yaml|yml|txt|webmanifest)$/i;
+
+/** 公開版だけの言い方へ置き換える（gate.replace の { files, from, to }）。使った規則は used へ足す */
+export function applyReplacements(file, text, gate, used = new Set()) {
+  for (const rule of gate.replace ?? []) {
+    if (!rule.files.includes(file) || !text.includes(rule.from)) continue;
+    used.add(`${file}\0${rule.from}`);
+    text = text.replaceAll(rule.from, () => rule.to);
+  }
+  return text;
+}
 
 /** 本文から、止める語に当たる行を集める */
 export function findLeaks(text, gate) {
@@ -51,11 +61,19 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const entries = [...tracked.filter((file) => !EXCLUDE.some((re) => re.test(file)) && !overlaid.has(file)).map((src) => ({ src, out: src })), ...overlay]
     .sort((a, b) => a.out.localeCompare(b.out));
   const files = entries.map((e) => e.out);
+  const isText = (file) => TEXT.test(file) || /(^|\/)(LICENSE|NOTICE)$/.test(file);
+  const used = new Set();
+  const bodies = new Map(entries.filter((e) => isText(e.out)).map(({ src, out }) =>
+    [out, applyReplacements(out, readFileSync(path.join(ENGINE, src), 'utf8'), gate, used)]));
+  const unused = (gate.replace ?? []).flatMap((r) => r.files.filter((f) => !used.has(`${f}\0${r.from}`)).map((f) => `${f}: ${r.from.slice(0, 80)}`));
+  if (unused.length > 0) {
+    console.error(`❌ 置き換える文が見つかりません（原本が変わったので public-gate.json の replace を直してください）\n   ${unused.join('\n   ')}`);
+    process.exit(1);
+  }
   const byLabel = new Map();
   let total = 0;
-  for (const { src, out: file } of entries) {
-    if (!TEXT.test(file) && !/(^|\/)(LICENSE|NOTICE)$/.test(file)) continue;
-    for (const hit of findLeaks(readFileSync(path.join(ENGINE, src), 'utf8'), gate)) {
+  for (const [file, body] of bodies) {
+    for (const hit of findLeaks(body, gate)) {
       if (!byLabel.has(hit.label)) byLabel.set(hit.label, []);
       byLabel.get(hit.label).push(`${file}:${hit.line}  ${hit.text}`);
       total += 1;
@@ -77,7 +95,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
   for (const { src, out } of entries) {
     mkdirSync(path.dirname(path.join(dest, out)), { recursive: true });
-    copyFileSync(path.join(ENGINE, src), path.join(dest, out));
+    copyFileSync(path.join(ENGINE, src), path.join(dest, out)); // 実行権限を保つため、写してから本文を書き換える
+    if (bodies.has(out)) writeFileSync(path.join(dest, out), bodies.get(out));
   }
   console.log(`📦 ${files.length} ファイルを書き出しました: ${dest}`);
 }

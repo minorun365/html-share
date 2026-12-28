@@ -101,7 +101,8 @@ iframe { flex: 1; width: 100%; border: 0; background: var(--panel); }
   flex: 1; display: none; overflow-y: auto;
   -webkit-overflow-scrolling: touch;
 }
-#home.on { display: block; animation: home-in .2s ease both; }
+/* both にしない。動き終わったあとも不透明度の指定が残り、上バーのぼかしが背景まで届かず文字が透けたまま残る（Chrome） */
+#home.on { display: block; animation: home-in .2s ease backwards; }
 @keyframes home-in {
   from { opacity: 0; }
   to { opacity: 1; }
@@ -189,6 +190,8 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
   /* ふちは点を背景から起こすためだけのもの。太くすると二重丸に見えて印が鈍る */
   box-shadow: 0 0 0 .07rem rgba(14, 13, 106, .5);
 }
+
+.tb-dot.bad { background: #d6453d; box-shadow: none; }
 
 /* ── 検索。ふだんは虫めがねだけ、押すと横へ伸びて入力欄になる ───── */
 .search {
@@ -503,6 +506,11 @@ body.page-open #page-actions { display: block; }
 #home-btn:hover, #page-more:hover { background: var(--panel); color: var(--ink); }
 #home-btn svg { width: 1.2rem; height: 1.2rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 #page-more svg { width: 1.15rem; height: 1.15rem; fill: currentColor; }
+/* ホーム画面のアプリ（PWA）では、iOS が画面の上端へぼかしを重ねる。上端に触れる不透明な固定の面が
+   このページに無いと、下の枠（iframe）の上側までぼやける。枠の中の帯を不透明にしても消えないので、
+   枠を開いているあいだだけ、こちら側に面を1枚置く。
+   高さ1pxでは面とみなされずぼやけが残り、8pxを超えると枠の中のボタンの上端が欠ける */
+#frame-top-edge { display: none; }
 #page-popover-dismiss {
   position: fixed; inset: 0; z-index: 29;
   background: transparent;
@@ -570,6 +578,16 @@ body.page-controls-hidden #page-actions {
   transform: translateY(-5rem); opacity: 0; pointer-events: none;
 }
 
+/* 開いているページに新しい版が載ったときだけ出す。押すと読み直す */
+#page-update {
+  position: fixed; z-index: 30; left: 50%; transform: translateX(-50%);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 1.2rem);
+  min-height: 2.5rem; padding: .5rem 1.1rem; border: 0; border-radius: 999px;
+  background: #0a4695; color: #fff; font: inherit; font-size: .88rem; font-weight: 700; white-space: nowrap;
+  box-shadow: 0 .4rem 1.2rem rgba(14, 13, 106, .28); cursor: pointer;
+}
+#page-update[hidden], body:not(.page-open) #page-update { display: none; }
+
 /* ── スマホ ───────────────────────────────────── */
 @media (max-width: 46rem) {
   /* スマホはチップを折り返さず横へ流す。ヘッダーが何段にも伸びると本文が押し下がる */
@@ -594,6 +612,18 @@ body.page-controls-hidden #page-actions {
     height: 100%;
     min-height: 0;
   }
+  body.page-open #frame-top-edge {
+    display: block;
+    position: fixed; inset: 0 0 auto; z-index: 20;
+    height: 6px;
+    background-color: var(--frame-top, var(--t-base, var(--safe-top)));
+    pointer-events: none;
+  }
+  /* ページを勢いよく先頭へ戻すと、枠の中身ごと下へずれて枠の地色がのぞく。白のままだと時計の行の下に白い帯が出る */
+  body.page-open #frame { background: var(--frame-top, var(--t-base, var(--safe-top))); }
+  /* 発表用ページは地色がテーマと違うので、上端の面とステータスバーの地をそちらへそろえる */
+  html:has(body.page-deck),
+  body.page-deck { --frame-top: #f1f4f6; background: var(--frame-top) !important; }
   body:not(.page-open) .app {
     height: auto;
     min-height: 100dvh;
@@ -735,6 +765,9 @@ body.searching .search { background: rgba(255, 255, 255, .2); border-color: tran
 /* ── アカウントの切り替え（PC・スマホ共通）──
    右上の人のアイコンから、ログイン中のメールアドレスを選んで一覧を切り替える。
    一覧のいちばん下の「別のアカウントでログイン」から、もう一方のアドレスでも入れる */
+/* 右上は5つある。スマホで検索欄を開いている間はアプリ管理を外し、幅の狭い端末ではアイコンの間隔を詰めて「⋯」を画面内に保つ */
+@media (max-width: 46rem) { body.searching #apps { display: none; } }
+@media (max-width: 359px) { .topbar-actions .tb-btn.icon, body:not(.searching) .topbar-actions .search { width: 2rem; } }
 .acct { position: relative; flex: none; }
 .acct-btn svg { fill: currentColor; stroke: none; }
 /* 「⋯」の中の操作（一覧を更新）。アカウントの段と同じ行の作りで、記号を左に置く */
@@ -784,6 +817,7 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
 <div class="app">
   <main>
     <iframe id="frame" title="選択中のページ" allow="clipboard-write; window-management; fullscreen" hidden></iframe>
+    <div id="frame-top-edge" aria-hidden="true"></div>
     <div id="home" class="on">
       <header class="topbar">
         <div class="topbar-inner">
@@ -811,9 +845,16 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
                 <span class="tb-dot" id="review-dot" hidden></span>
               </span>
             </button>
+            <!-- アプリ管理。出しているインスタンスだけ build.mjs が hidden を外す。赤い点は不具合がある合図 -->
+            <button class="tb-btn icon" id="apps" type="button" aria-label="アプリ管理" title="アプリ管理" hidden>
+              <span class="tb-ico">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="4.5" width="6" height="6" rx="1.4"/><rect x="13.5" y="4.5" width="6" height="6" rx="1.4"/><rect x="4.5" y="13.5" width="6" height="6" rx="1.4"/><rect x="13.5" y="13.5" width="6" height="6" rx="1.4"/></svg>
+                <span class="tb-dot bad" id="apps-dot" hidden></span>
+              </span>
+            </button>
             <!-- 更新とアカウントは押す回数が少ないので「⋯」にしまう。
-                 右上はスマホでも4つ（検索・一時置き場・Claudeとの連絡・⋯）に保つ。
-                 一時置き場と Claudeとの連絡はアイコンだけで、名前は開いた画面の題で見せる -->
+                 右上はスマホの幅に収まる5つ（検索・一時置き場・Claudeとの連絡・アプリ管理・⋯）まで。
+                 アプリ管理までの3つはアイコンだけで、名前は開いた画面の題で見せる -->
             <div class="acct" id="acct">
               <button class="tb-btn icon acct-btn" id="acct-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="その他の操作" title="その他の操作">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>
@@ -849,6 +890,7 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
   </main>
 </div>
 
+<button id="page-update" type="button" hidden>新しい版を表示</button>
 <div id="page-popover-dismiss" hidden></div>
 <button id="home-btn" type="button" aria-label="トップへ戻る" title="トップへ戻る">
   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.2 12 4.5l8 6.7M6.4 9.6V19h11.2V9.6"/></svg>
@@ -876,7 +918,7 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
   </div>
   <div id="page-share-panel" aria-label="共有URLの発行" hidden>
     <label>公開範囲<select id="page-share-scope"><option value="i">社内限定</option><option value="p">IP制限なし</option></select></label>
-    <label>有効日数<select id="page-share-days"><option>1</option><option>3</option><option selected>7</option><option>14</option><option>30</option></select></label>
+    <label>有効日数<select id="page-share-days"><option>1</option><option>3</option><option>7</option><option>14</option><option selected>30</option><option>90</option></select></label>
     <button id="page-share-issue" type="button">発行してコピー</button>
     <div id="page-share-fallback" role="alert" hidden>
       <p class="share-fallback-note"></p>
@@ -895,7 +937,7 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
   const $ = (id) => document.getElementById(id);
   const frame = $('frame'), home = $('home'), tilesEl = $('tiles');
   const searchBox = $('search'), searchToggle = $('search-toggle'), searchClear = $('search-clear');
-  const refresh = $('refresh'), pageRefresh = $('page-refresh');
+  const refresh = $('refresh'), pageRefresh = $('page-refresh'), pageUpdate = $('page-update');
   const pageMore = $('page-more'), pageMenu = $('page-menu'), pageSharePanel = $('page-share-panel');
   const pageShareToast = $('page-share-toast'), pagePopoverDismiss = $('page-popover-dismiss');
   const pageStar = $('page-star'), pageUnread = $('page-unread'), pageShare = $('page-share'), pageDelete = $('page-delete'), pageShareIssue = $('page-share-issue');
@@ -940,6 +982,28 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
     const page = CONTENT_ORIGIN && /^\/?pages\/([a-z0-9-]+)(\/.*)?$/.exec(href);
     return page ? `${CONTENT_ORIGIN}/${page[1]}${page[2] || '/'}` : href;
   }
+  // 閲覧面を開くための Cookie は8時間で切れる。最後に受け取った時刻を覚え、切れていそうなときだけ管理面の /pages/ を
+  // 経由して受け取り直す（経由は毎回約1秒かかるので、生きている間は閲覧面を直接開く）
+  const VIEW_AT_KEY = 'kyoyukun-view-cookie-at';
+  const VIEW_FRESH_MS = 7 * 3600 * 1000;
+  function viewCookieFresh() {
+    try { return Date.now() - Number(localStorage.getItem(VIEW_AT_KEY) || 0) < VIEW_FRESH_MS; } catch { return false; }
+  }
+  function noteViewCookie() {
+    try { localStorage.setItem(VIEW_AT_KEY, String(Date.now())); } catch { /* 次も /pages/ を経由するだけ */ }
+  }
+  function entryUrl(href) {
+    if (!CONTENT_ORIGIN || viewCookieFresh()) return frameUrl(href);
+    noteViewCookie();
+    return new URL(href, location.href).href;
+  }
+  /** 一覧を見ている間に Cookie を受け取っておき、最初の1ページも直接開けるようにする */
+  function prepareViewCookie() {
+    const slug = pages[0]?.slug;
+    if (!CONTENT_ORIGIN || !slug || viewCookieFresh()) return;
+    fetch(`/pages/${slug}/`, { method: 'HEAD', mode: 'no-cors', credentials: 'include' })
+      .then(noteViewCookie).catch(() => { /* 開くときに経由する */ });
+  }
   // 本人が開くホストの一覧（独自ドメイン・別入口・共有URLのホスト）。build.mjs が instance の設定から差し込む。
   // ドメインを固定で書くと、入口を替えたときにトップだけ同期が止まる
   const OWNER_HOSTS = '__OWNER_HOSTS__'.split(',');
@@ -952,6 +1016,8 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
   // 消さずに預かって書き戻すときに一緒に送る。保存値を読めていないうちはスターを送らない
   let foreignStarred = [];
   let starsLoaded = false;
+  // サーバーと最後に合わせたスター・押しピン。保存ではここからの差だけが反映され、ほかの画面の付け外しを古い値で戻さない
+  let sharedBase = null;
   let hiddenSources = new Set();
   // 進行中の棚から ✓ で下ろした項目の id。棚の台帳（shelf.yaml）は書き換えず、本人設定として同期する
   let shelfDone = new Set();
@@ -983,6 +1049,8 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
   }
   let filterText = '';
   let preferenceSaveTimer = null;
+  let unsavedPreferences = 0; // 手元の変更を送り終えるまで 0 より大きい
+  let preferencesLoadedAt = 0;
   let onBootCopy = false; // 前回の写しで描いていて、まだサーバーの本人設定と合わせていない間
   // テーマ内で最初に見せる件数と、「他N件を表示」で開いたテーマのキー（削除済み・保管庫だけ。
   // 通常の一覧の「他N件を表示」は、カード名と同じくそのテーマの集中表示へ切り替える）
@@ -1100,8 +1168,12 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
   // 失敗しても黙って見送る。印が出ないだけで、一覧の表示は妨げない。
   // Mac どうしの受け渡しにだけ使うカード（review.html と同じ一覧）。本人が押すことは無い
   const MACHINE_SESSIONS = new Set(['handoff-recipe', 'routine-handoff-auto']);
-  async function refreshInboxDot() {
-    if (!CAN_SYNC) return;
+  let inboxCheckedAt = 0;
+  async function refreshInboxDot({ force = false } = {}) {
+    // 起動の直後は「一覧を読み終えた」と「前面に出た」が続けて来るので、2回目は取らない
+    if (!CAN_SYNC || (!force && Date.now() - inboxCheckedAt < 15000)) return;
+    inboxCheckedAt = Date.now();
+    refreshAppsDot();
     try {
       const response = await fetch('/api/reviews', { cache: 'no-store' });
       if (!response.ok) return;
@@ -1115,6 +1187,21 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
         && !/^\[[^\]]+\]\s*【迷った件】/.test(String(item.title ?? '')));
       $('review-dot').hidden = myTurn.length === 0;
       renderInboxRail(myTurn);
+    } catch (error) {
+      console.warn(error);
+    }
+  }
+
+  // アプリ管理の赤い点。アプリ管理の見出しが赤くなる条件と同じにし、台帳への登録漏れ（add）だけでは点けない
+  async function refreshAppsDot() {
+    if ($('apps').hidden) return;
+    try {
+      const response = await fetch('/api/apps', { cache: 'no-store' });
+      if (!response.ok) return;
+      const { issues = [] } = await response.json();
+      const bad = issues.some((issue) => !issue.add);
+      $('apps-dot').hidden = !bad;
+      $('apps').setAttribute('aria-label', bad ? 'アプリ管理（不具合あり）' : 'アプリ管理');
     } catch (error) {
       console.warn(error);
     }
@@ -1168,15 +1255,22 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
 
   async function persistPreferencesRemote() {
     if (!CAN_SYNC) return;
+    const sent = starsLoaded ? {
+      starredSources: [...new Set([...starred, ...foreignStarred])],
+      shelfDone: [...shelfDone],
+      shelfAdded: [...shelfAdded],
+    } : {};
     const body = JSON.stringify({
-      starredSources: starsLoaded ? [...new Set([...starred, ...foreignStarred])] : undefined,
+      ...sent,
+      base: sharedBase ?? undefined,
       recentSources: [],
       hiddenSources: [...hiddenSources],
       readMarks,
-      shelfDone: [...shelfDone],
-      shelfAdded,
     });
+    const loadedAt = preferencesLoadedAt;
     await preferencesApi({ method: 'PUT', body });
+    // 送っている間に読み直していたら、そちらの値のほうが新しい
+    if (starsLoaded && loadedAt === preferencesLoadedAt) sharedBase = sent;
   }
 
   function queuePreferenceSave() {
@@ -1185,8 +1279,11 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
     // もう一方の端末で付けた既読やスターを手元の古い値で上書きしかねない。最新が着いたら loadPreferences が合わせて送る
     if (!CAN_SYNC || onBootCopy) return;
     clearTimeout(preferenceSaveTimer);
+    unsavedPreferences += 1;
+    const mine = unsavedPreferences;
     preferenceSaveTimer = setTimeout(() => {
-      persistPreferencesRemote().catch((error) => console.warn(error));
+      persistPreferencesRemote().catch((error) => console.warn(error))
+        .finally(() => { if (mine === unsavedPreferences) unsavedPreferences = 0; });
     }, 250);
   }
 
@@ -1200,7 +1297,7 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
   const seedReadMarks = () => L.seedReadMarks(allPages, readMarks);
   const hasUnsyncedReadMarks = (remoteMarks) => L.hasUnsyncedReadMarks(readMarks, remoteMarks);
 
-  async function loadPreferences() {
+  async function loadPreferences({ background = false } = {}) {
     const hadLocalReadMarks = knowsReadMarks;
     const validSources = new Set(allPages.map((page) => page.source));
     const validStreams = new Set(allPages.map(pageStream));
@@ -1223,6 +1320,9 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
 
     try {
       const saved = await preferencesApi();
+      preferencesLoadedAt = Date.now();
+      // 取り直している間に手元で付け外ししたら、その変更を古い保存値で戻さない
+      if (background && unsavedPreferences) return;
       // スター・押しピンは仕事の項目から返る（個人の一覧で exists が false でも読む）
       starred = new Set((saved.starredSources ?? [])
         .filter((value) => isValidStarValue(value, validSources, validStreams)));
@@ -1232,6 +1332,7 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
       shelfDone = new Set((saved.shelfDone ?? []).filter((id) => typeof id === 'string'));
       shelfAdded = (saved.shelfAdded ?? []).filter((key) => typeof key === 'string');
       starsLoaded = true;
+      sharedBase = { starredSources: saved.starredSources ?? [], shelfDone: saved.shelfDone ?? [], shelfAdded: saved.shelfAdded ?? [] };
       if (saved.exists) {
         hiddenSources = new Set((saved.hiddenSources ?? []).filter((source) => validSources.has(source)));
         if (mergeLocal) for (const source of localHidden) hiddenSources.add(source);
@@ -1331,7 +1432,7 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
     updateTrashToggle();
     try {
       await savePreferencesNow();
-      location.hash = '#/';
+      goHome();
     } catch (error) {
       hiddenSources = previousHidden;
       starred = previousStarred;
@@ -1398,11 +1499,18 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
     if (isNarrow() && !(CONTENT_ORIGIN && isHomeScreenApp())) {
       // 遷移してしまうので、サーバーへの保存を待たずに手元へ書く。
       // 取りこぼしても次回の読み込み時にマージして書き戻される
+      saveListView({ forReturn: true });
       markRead(page);
-      location.href = new URL(page.href, location.href).toString();
+      renderHome();
+      // ページのホームボタンが「戻る」で済むかを判断するための印（同じタブで一覧の次に開いたこと。mobile-page-shell.js が読む）
+      window.name = `kv-list:${history.length}`;
+      location.href = entryUrl(page.href);
       return;
     }
-    location.hash = `#/${page.slug}`;
+    saveListView();
+    history.pushState({ page: page.slug, fromList: true }, '', `#/${page.slug}`);
+    history.replaceState({ page: page.slug, fromList: true, length: history.length }, '');
+    route(history.state);
   }
 
   /**
@@ -1424,6 +1532,7 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
   function pageRow(page, { indented, trash = false }) {
     const wrap = document.createElement('div');
     wrap.className = `row-wrap${indented ? ' in' : ''}`;
+    wrap.dataset.slug = page.slug;
 
     // button ではなく a。⌘クリック・中クリックで別タブに開けるようにするため。
     // 削除済みの行は開けないので、ただの div にする
@@ -1614,9 +1723,9 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
   function doneShelfItem(item) {
     if (item.added) shelfAdded = shelfAdded.filter((key) => key !== item.stream);
     else shelfDone.add(item.id);
-    if (shelfFilter === shelfKey(item)) shelfFilter = null;
     queuePreferenceSave();
-    renderHome();
+    if (shelfFilter === shelfKey(item)) leaveFocus();
+    else renderHome();
   }
 
   /** テーマを進行中へ足す。台帳にあって下ろしていた項目なら、下ろした印を外して締切ごと戻す */
@@ -1746,8 +1855,8 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
     const bar = $('chips');
     bar.replaceChildren();
     if (showingTrash || showingArchive) return;
-    const select = (key) => () => { shelfFilter = shelfFilter === key ? null : key; renderHome(); };
-    bar.append(chip('すべて', { on: shelfFilter === null, onClick: () => { shelfFilter = null; renderHome(); } }));
+    const select = (key) => () => { if (shelfFilter === key) leaveFocus(); else enterFocus(key); };
+    bar.append(chip('すべて', { on: shelfFilter === null, onClick: () => { if (shelfFilter) leaveFocus(); } }));
     // チップは必ず絞り込みにする。押しただけで Slack などの外部ページへ飛ばさない。
     // ページの無い項目（url だけの項目）も絞り込みの見出しに切り替え、飛び先は見出しのリンクから開く
     // 期限が1ヶ月より先のものは末尾の「ほか◯件」へ畳む。期限の無いものは畳まずに出す（日付は出さない）。
@@ -1868,23 +1977,128 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
     tilesEl.append(wrap);
   }
 
-  /** カード見出しのテーマ名から集中表示へ。戻ったときに元のスクロール位置へ帰れるよう覚えておく */
-  let focusReturnScroll = null;
+  // ── 見ていた一覧へ戻る ──
+  // 一覧の状態（テーマの絞り込み・検索語・削除済みか保管庫か・スクロール位置）は、履歴の1件ごとに持つ。
+  // ブラウザの「戻る」、端のスワイプ、画面のホームボタンのどれで戻っても、同じ一覧の同じ位置に着く。
+  // 一覧から別のホストのページへ移るとき（スマホの Safari）だけ、履歴で戻れない場合に備えて sessionStorage にも置く
+  const LIST_VIEW_KEY = `${LOCAL_PREFIX}mb_list_view`;
+  let lastListView = null;
+  let viewSaveTimer = null;
+  let handledHref = '';
+  history.scrollRestoration = 'manual';
+
+  // 一覧をスクロールしているのは、スマホの幅ではページ全体、PCの幅では #home
+  const listScroll = () => (isNarrow() ? scrollY : home.scrollTop);
+  function scrollList(y, behavior = 'auto') {
+    (isNarrow() ? window : home).scrollTo({ top: y, behavior });
+  }
+
+  function saveListView({ forReturn = false } = {}) {
+    clearTimeout(viewSaveTimer);
+    if (current || !bootRendered) return;
+    lastListView = {
+      shelf: shelfFilter, q: filterText, trash: showingTrash, archive: showingArchive, y: Math.round(listScroll()),
+    };
+    try {
+      history.replaceState({ ...history.state, view: lastListView }, '');
+      if (forReturn) sessionStorage.setItem(LIST_VIEW_KEY, JSON.stringify({ at: Date.now(), view: lastListView }));
+    } catch { /* 覚えられなければ一覧の先頭へ戻るだけ */ }
+  }
+  function queueListViewSave() {
+    clearTimeout(viewSaveTimer);
+    viewSaveTimer = setTimeout(saveListView, 400);
+  }
+  home.addEventListener('scroll', queueListViewSave, { passive: true });
+  addEventListener('scroll', queueListViewSave, { passive: true });
+  addEventListener('pagehide', () => saveListView());
+
+  /** 最初に出す一覧。履歴に残っていればそれ、ページから戻ってきたなら出る前の一覧 */
+  function initialState() {
+    let saved = null;
+    try {
+      saved = JSON.parse(sessionStorage.getItem(LIST_VIEW_KEY) ?? 'null');
+      sessionStorage.removeItem(LIST_VIEW_KEY);
+    } catch { /* 壊れた値は使わない */ }
+    if (history.state?.view || history.state?.page || location.hash.replace(/^#\/?/, '')) return history.state;
+    return saved?.view && Date.now() - saved.at < 12 * 3600e3 ? { view: saved.view } : null;
+  }
+
+  function applyListView(view) {
+    shelfFilter = view?.shelf ?? null;
+    filterText = view?.q ?? '';
+    showingTrash = Boolean(view?.trash) && hiddenSources.size > 0;
+    showingArchive = Boolean(view?.archive) && archivedPages.length > 0;
+    searchInput.value = filterText;
+    document.body.classList.toggle('has-query', filterText.trim() !== '');
+    document.body.classList.toggle('searching', filterText !== '');
+    searchToggle.setAttribute('aria-expanded', String(filterText !== ''));
+    searchInput.tabIndex = filterText !== '' ? 0 : -1;
+    updateTrashToggle();
+  }
+
+  /** いまのURLと履歴の状態どおりに画面を出す */
+  function route(state) {
+    clearTimeout(viewSaveTimer);
+    handledHref = location.href;
+    const slug = location.hash.replace(/^#\//, '');
+    const view = slug ? null : (state?.view ?? null);
+    if (!slug) applyListView(view);
+    select(slug);
+    if (!current) {
+      scrollList(view?.y ?? 0);
+      lastListView = view;
+    }
+  }
+
+  function showList(view) {
+    history.pushState({ view }, '', '#/');
+    route(history.state);
+  }
+
+  /** 開いているページから、直前に見ていた一覧へ */
+  function goHome() {
+    // 枠の中のリンクで履歴が増えていなければ「戻る」と同じ。増えていれば一覧を新しく積む
+    const { fromList, length } = history.state ?? {};
+    if (!fromList || history.length !== length) { showList(lastListView); return; }
+    const from = location.href;
+    history.back();
+    setTimeout(() => { if (current && location.href === from) showList(lastListView); }, 600);
+  }
+
+  /** テーマを1つ選んで広げる。一覧から入ったときだけ履歴を積み、テーマからテーマへは置き換える */
   function enterFocus(key) {
-    focusReturnScroll = home.scrollTop;
-    shelfFilter = key;
-    renderHome();
-    home.scrollTo({ top: 0 });
+    saveListView();
+    const state = { view: { shelf: key, q: '', trash: false, archive: false, y: 0 }, focus: true };
+    if (history.state?.focus) history.replaceState(state, '');
+    else history.pushState(state, '', '#/');
+    route(state);
   }
   function leaveFocus() {
+    if (history.state?.focus) { history.back(); return; }
     shelfFilter = null;
     renderHome();
-    if (focusReturnScroll !== null) home.scrollTo({ top: focusReturnScroll });
-    focusReturnScroll = null;
+    scrollList(0);
+    saveListView();
+  }
+
+  /** 並びが変わっても、読んでいた行が同じ高さに残るように描き直す */
+  function rerenderList() {
+    const y = listScroll();
+    const line = document.querySelector('.topbar').getBoundingClientRect().height;
+    const row = y > 4
+      ? [...tilesEl.querySelectorAll('.row-wrap[data-slug]')].find((el) => el.getBoundingClientRect().bottom > line)
+      : null;
+    const slug = row?.dataset.slug;
+    const top = row?.getBoundingClientRect().top;
+    renderHome();
+    scrollList(y);
+    const same = slug && tilesEl.querySelector(`.row-wrap[data-slug="${CSS.escape(slug)}"]`);
+    if (same) scrollList(y + same.getBoundingClientRect().top - top);
   }
 
   // ── トップ: スター付き → 日付の区切り（中はテーマ単位の塊）
   function renderHome() {
+    if (!current) queueListViewSave();
     tilesEl.replaceChildren();
     // 棚やカード見出しで選んだテーマは、無くなったり検索を始めたりしたら解除する
     const shelfStreams = new Set(liveShelf().map(shelfKey));
@@ -2004,9 +2218,19 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
     }
   }
 
+  let frameSlug = null;   // 枠に入っているページと、その版
+  let frameDate = null;
+  function showFrame(page) {
+    frameSlug = page.slug;
+    frameDate = page.date;
+    pageUpdate.hidden = true;
+    loadFrame(entryUrl(page.href));
+  }
+
   function select(slug) {
     current = pages.find((p) => p.slug === slug) ?? null;
     document.body.classList.toggle('page-open', Boolean(current));
+    document.body.classList.toggle('page-deck', /\.present\.html$/.test(current?.source ?? ''));
     document.body.classList.remove('page-controls-hidden');
     closePagePopovers();
     syncPageMenu();
@@ -2014,13 +2238,15 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
     if (!current) {
       frame.hidden = true;
       frame.removeAttribute('src');
+      frameSlug = null;
       renderHome();
       home.classList.add('on');
       document.title = APP_NAME;
     } else {
       home.classList.remove('on');
       frame.hidden = false;
-      loadFrame(frameUrl(current.href));
+      // 一覧を描き直しただけのときは、開いているページを読み直さない
+      if (frameSlug !== current.slug) showFrame(current);
       document.title = `${current.title} — ${APP_NAME}`;
       // ブックマークやURL直打ちで開いた場合もここを通るので、未読解除はまとめてここで行う
       markRead(current);
@@ -2028,6 +2254,14 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
   }
 
   async function signShare(payload) {
+    if (CONTENT_ORIGIN) {
+      // 署名鍵は画面に無い。管理面が本人確認のうえで署名だけ返す（functions/view-bridge.js の /sign）
+      const [mode, expiresAt, slug] = payload.split(':');
+      const response = await fetch(`/sign?m=${mode}&e=${expiresAt}&s=${encodeURIComponent(slug)}`, { cache: 'no-store' });
+      const signed = await response.json().catch(() => ({}));
+      if (!response.ok || !signed.signature) throw new Error('共有URLを発行できませんでした。一覧を開き直してください');
+      return signed.signature;
+    }
     if (!shareSigningKey) throw new Error('共有URLの署名鍵を取得できませんでした');
     const key = await crypto.subtle.importKey(
       'raw',
@@ -2088,6 +2322,7 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
   }
 
   function refreshApp() {
+    saveListView();
     document.body.classList.add('refreshing');
     location.reload();
   }
@@ -2154,14 +2389,23 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
 
   // 名前を押したらトップへ戻る
   $('brand').addEventListener('click', () => {
-    if (location.hash && location.hash !== '#/') location.hash = '#/';
-    else home.scrollTo({ top: 0, behavior: 'smooth' });
+    if (!shelfFilter) { scrollList(0, 'smooth'); return; }
+    shelfFilter = null;
+    renderHome();
+    scrollList(0);
   });
-  $('home-btn').addEventListener('click', () => { location.hash = '#/'; });
+  $('home-btn').addEventListener('click', goHome);
+  pageUpdate.addEventListener('click', () => {
+    if (!current) return;
+    showFrame(current);
+    markRead(current);
+  });
   $('review').addEventListener('click', () => { location.href = '/review/index.html'; });
   // メモはインスタンスの持ち主のもの。個人アドレスで見ている一覧（仕事用の共有くんの /me/）からは書かせない
   $('memo').hidden = IS_ME;
   $('memo').addEventListener('click', () => { location.href = '/memo/index.html'; });
+  // アプリ管理は、出しているインスタンスだけ build.mjs が hidden を外す
+  $('apps').addEventListener('click', () => { location.href = '/apps/index.html'; });
   refresh.addEventListener('click', refreshApp);
   pageRefresh.addEventListener('click', refreshApp);
   pageMore.addEventListener('click', () => {
@@ -2185,7 +2429,7 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
     if (!markUnread(page)) return;
     // ここに留まると、再読み込みやページを開き直した拍子にまた既読へ倒れる。
     // 一覧へ戻して、黄色い「新着」に戻ったことをその場で見せる
-    location.hash = '#/';
+    goHome();
   });
   pageShare.addEventListener('click', () => {
     pageMenu.hidden = true;
@@ -2278,7 +2522,7 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
     if (!page) return;
     const mode = $('page-share-scope').value;
     const days = Number($('page-share-days').value);
-    if (!Number.isInteger(days) || days < 1 || days > 30) return;
+    if (!Number.isInteger(days) || days < 1 || days > 90) return;
     if (
       mode === 'p' &&
       !confirm(`「${page.title}」をIP制限なしで${days}日間共有します。よろしいですか？`)
@@ -2344,7 +2588,8 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
     closePagePopovers();
   });
 
-  addEventListener('hashchange', () => select(location.hash.replace(/^#\//, '')));
+  addEventListener('popstate', (event) => route(event.state));
+  addEventListener('hashchange', () => { if (location.href !== handledHref) route(null); });
 
   // ── アカウントの切り替え（PC・スマホ共通） ──
   // 右上のアイコンを押すと、ログイン中のメールアドレスが並ぶ（関所の /session.json が返す）。
@@ -2426,8 +2671,89 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
 
   // インボックスで答えて戻る、他のアプリから切り替えて戻る、ホーム画面のPWAを開き直す——
   // どれも一覧を読み込み直さずに前面へ戻るので、印だけ取り直す
-  addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') refreshInboxDot();
+  // あわせて一覧も確かめ、変わっていたら位置を保って差し替える（引き下げなくても新しいページが並ぶ）
+  addEventListener('visibilitychange', () => resume());
+  addEventListener('focus', () => resume());
+  addEventListener('pageshow', (event) => {
+    if (!event.persisted) return;
+    try { sessionStorage.removeItem(LIST_VIEW_KEY); } catch { /* noop */ }
+    // 前の画面がそのまま復元されたとき、Safari はスクロール位置だけ先頭にする（scrollRestoration が manual のため）
+    const y = current ? null : lastListView?.y;
+    if (y) {
+      scrollList(y);
+      requestAnimationFrame(() => { if (listScroll() < 1) scrollList(y); });
+    }
+    resume({ force: true });
+  });
+
+  let listTag = '';       // 手元の一覧の版（ETag）
+  let checkedAt = 0;
+  let checking = false;
+  let shellUpdated = false; // 画面そのものの新しい版が保存されたか（sw.js が知らせる）
+  const tagOf = (response) => (response.headers.get('etag') ?? '').replace(/^W\//, '');
+
+  async function resume({ force = false } = {}) {
+    if (document.visibilityState !== 'visible') return;
+    refreshInboxDot({ force });
+    if (!listTag || checking || (!force && Date.now() - checkedAt < 15000)) return;
+    if (shellUpdated && !current && document.activeElement !== searchInput) { refreshApp(); return; }
+    checking = true;
+    checkedAt = Date.now();
+    try {
+      // 本文なしで版だけ聞く。変わっていなければ一覧は取らない
+      const head = await fetch(LIST_URL, { method: 'HEAD', cache: 'no-store', redirect: 'manual' });
+      if (head.type === 'opaqueredirect') { if (!current) await loginAgain(); return; }
+      if (!head.ok) return;
+      const changed = tagOf(head) !== listTag;
+      if (changed) {
+        const { data, text, tag } = await fetchList();
+        listTag = tag;
+        applyList(data);
+        saveBootCopy(text);
+        if (showingArchive) {
+          archiveLoading = null;
+          await loadArchive().catch((error) => console.warn(error));
+        }
+      }
+      if (!unsavedPreferences && (changed || force || Date.now() - preferencesLoadedAt > 60000)) await loadPreferences({ background: true });
+      else if (!changed) return;
+      if (!current) { rerenderList(); return; }
+      // 開いているページは勝手に替えず、新しい版があることだけ出す
+      current = pages.find((page) => page.slug === current.slug) ?? current;
+      pageUpdate.hidden = current.date === frameDate;
+    } catch (error) {
+      console.warn(error); // 電波が無い。次に前面へ出たときにまた確かめる
+    } finally {
+      checking = false;
+    }
+  }
+
+  // 開いたまま見ている間も、載せたページがすぐ並ぶように版だけ確かめ続ける（前面に戻る操作を待たない）。
+  // 触っている最中は描き直さず、手が止まってから取り込む
+  const WATCH_MS = 5000;
+  let touchedAt = 0;
+  for (const type of ['pointerdown', 'pointermove', 'wheel', 'touchmove', 'keydown']) {
+    addEventListener(type, () => { touchedAt = Date.now(); }, { passive: true, capture: true });
+  }
+  async function watchList() {
+    if (document.visibilityState !== 'visible' || !navigator.onLine || !listTag || checking || Date.now() - touchedAt < 1500) return;
+    try {
+      const head = await fetch(LIST_URL, { method: 'HEAD', cache: 'no-store', redirect: 'manual' });
+      if (head.ok && tagOf(head) !== listTag) await resume({ force: true });
+    } catch { /* 電波が無い。次の回でまた確かめる */ }
+  }
+  setInterval(watchList, WATCH_MS);
+
+  /** ログインが切れていた。保存した一覧と画面を捨ててから読み直し、関所にログイン画面へ送ってもらう */
+  async function loginAgain() {
+    await Promise.all([
+      caches.delete(BOOT_CACHE),
+      caches.open('mybriefs-offline-v1').then((cache) => cache.delete('/index.html')),
+    ]).catch(() => {});
+    location.reload();
+  }
+  navigator.serviceWorker?.addEventListener('message', (event) => {
+    if (event.data?.type === 'shell-updated') shellUpdated = true;
   });
 
   // 起動は「手元の写しで先に描き、裏で最新を取って描き直す」。
@@ -2437,18 +2763,32 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
   const BOOT_CACHE = 'kyoyukun-boot-v1';
   const LIST_URL = `/list.json?account=${ACCOUNT}`;
   let bootRendered = false;
+  const bootState = initialState();
+
+  /** 軽い形の一覧（scripts/manifest-views.mjs の compactPages）で省いた項目を戻す。省いていない一覧はそのまま */
+  function expandList(data) {
+    const { streams } = data;
+    if (!streams) return data.pages ?? [];
+    return (data.pages ?? []).map((page) => ({
+      href: `pages/${page.slug}/index.html`,
+      repository: String(page.source).split('/')[0],
+      ...(streams[page.stream] ? { streamLabel: streams[page.stream].label, streamChip: streams[page.stream].chip } : {}),
+      ...page,
+    }));
+  }
 
   function applyList(data) {
     meta = data;
-    allPages = data.pages ?? [];
+    allPages = expandList(data);
     archivedCount = Number(data.archivedCount ?? data.archived?.length ?? 0);
   }
 
-  // 描き直しで読んでいた位置が飛ばないよう、スクロール位置を保つ
-  function rerenderKeepingScroll() {
-    const y = scrollY;
-    select(location.hash.replace(/^#\//, ''));
-    if (y > 0) scrollTo(0, y);
+  async function fetchList() {
+    const r = await fetch(LIST_URL, { cache: 'no-cache', redirect: 'manual' });
+    if (r.type === 'opaqueredirect') { await loginAgain(); throw new Error('ログインが切れています'); }
+    if (!r.ok) throw new Error(`list.json ${r.status}`);
+    const text = await r.text();
+    return { data: JSON.parse(text), text, tag: tagOf(r) };
   }
 
   async function readBootCopy() {
@@ -2473,6 +2813,7 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
   const WARM_KEY = 'kyoyukun-offline-warm-at';
   function warmContentOffline() {
     if (!CONTENT_ORIGIN || !navigator.onLine || !('serviceWorker' in navigator)) return;
+    if (document.visibilityState !== 'visible' || current) return;
     try {
       if (Date.now() - Number(localStorage.getItem(WARM_KEY) || 0) < 20 * 60 * 1000) return;
       localStorage.setItem(WARM_KEY, String(Date.now()));
@@ -2484,6 +2825,7 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
     warm.tabIndex = -1;
     warm.style.cssText = 'position:absolute;width:1px;height:1px;left:-9999px;top:0;border:0;visibility:hidden';
     warm.src = `/pages/${newest.slug}/`;
+    noteViewCookie();
     document.body.append(warm);
     // 同期は SW の中で続く。枠は頃合いで外す
     setTimeout(() => warm.remove(), 90 * 1000);
@@ -2491,12 +2833,8 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
 
   const latest = Promise.all([
     // 両方にログインしているPCで、画面と一覧が別々の側にならないよう、この画面の側を名指しする
-    fetch(LIST_URL, { cache: 'no-store' }).then(async (r) => {
-      if (!r.ok) throw new Error(`list.json ${r.status}`);
-      const text = await r.text();
-      return { data: JSON.parse(text), text };
-    }),
-    fetch('/share-config.json', { cache: 'no-store' }).then((r) => r.json()),
+    fetchList(),
+    CONTENT_ORIGIN ? {} : fetch('/share-config.json', { cache: 'no-store' }).then((r) => r.json()),
   ]);
 
   readBootCopy().then((copy) => {
@@ -2507,13 +2845,15 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
     updateTrashToggle();
     bootRendered = true;
     onBootCopy = true;
-    select(location.hash.replace(/^#\//, ''));
+    route(bootState);
   });
 
   latest
-    .then(async ([{ data, text }, shareConfig]) => {
+    .then(async ([{ data, text, tag }, shareConfig]) => {
       shareSigningKey = shareConfig.shareSigningKey ?? '';
       applyList(data);
+      listTag = tag;
+      checkedAt = Date.now();
       saveBootCopy(text);
       // 保管庫を開いたまま描き直すなら、行も取り直す（件数と行がずれないように）
       if (showingArchive) {
@@ -2522,14 +2862,24 @@ body.refreshing #refresh svg { animation: refresh-spin .65s linear infinite; }
       }
       await loadPreferences();
       onBootCopy = false;
-      if (bootRendered) rerenderKeepingScroll();
-      else select(location.hash.replace(/^#\//, ''));
+      const drawn = bootRendered;
       bootRendered = true;
+      if (!drawn) route(bootState);
+      else if (current || location.hash.replace(/^#\/?/, '')) {
+        select(location.hash.replace(/^#\//, ''));
+        if (current) frameDate = current.date; // 枠はいま読んだばかりなので、最新の版が入っている
+      } else rerenderList();
       refreshInboxDot();
       refreshAccountMenu();
-      warmContentOffline();
+      prepareViewCookie();
+      // 端末への保存は、起動の通信と描画が落ち着いてから
+      setTimeout(() => {
+        warmContentOffline();
+        navigator.serviceWorker?.controller?.postMessage({ type: 'offline-sync' });
+      }, 20 * 1000);
     })
     .catch((err) => {
+      listTag ||= 'none'; // 電波が戻って前面に出たときに取り直す
       if (!bootRendered) tilesEl.textContent = '一覧の読み込みに失敗しました';
       console.error(err);
     });

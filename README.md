@@ -11,9 +11,9 @@ HTML共有くんは、AIコーディングエージェントに作らせたHTML�
 | ページの一覧 | エージェントが作ったHTMLを自分専用の一覧へ載せ、テーマごとにまとめて表示する |
 | スマホ表示 | ホーム画面に追加するとアプリのように開ける。はみ出す表はスマホ幅に並べ直す |
 | オフライン表示 | スター付きと直近1週間のページを端末に保存し、圏外でも読める |
-| 期限付きの共有URL | ページごとに期限を決めたURLをその場で発行できる。期限前に止めることも、同じURLのまま期限を延ばすこともできる |
+| 期限付きの共有URL | ページごとに期限を決めたURLをその場で発行できる。期限前に止めることも、同じURLのまま期限を延ばすこともできる。期限は最長90日 |
 | 保管庫 | 更新が止まったページを決めた日数で配信から外し、題だけを残す。1コマンドで戻せる |
-| インボックス | スマホから依頼やメモを置き、PCのエージェントに引き取らせる。PCからの確認依頼にスマホで答えることもできる |
+| インボックス | スマホから依頼やメモを置き、PCのエージェントに引き取らせる。PCからの確認依頼にスマホで答えることもできる。端末どうしで渡す依頼には署名を付けられる |
 
 ## AWSの構成
 
@@ -59,7 +59,8 @@ CDKで1つのスタックを作ります。ページはS3に置いてCloudFront�
      "stackName": "KyoyukunStack",
      "resourcePrefix": "kyoyukun",
      "pageIndex": "live",
-     "linkPageStyle": true
+     "linkPageStyle": true,
+     "shellVersion": "next"
    }
    ```
 
@@ -89,8 +90,13 @@ CDKで1つのスタックを作ります。ページはS3に置いてCloudFront�
        "publish": "node scripts/engine.mjs publish.sh",
        "page:put": "node scripts/engine.mjs page-put.mjs",
        "page:remove": "node scripts/engine.mjs page-remove.mjs",
+       "new:page": "node scripts/engine.mjs new-brief.mjs",
+       "fig": "node scripts/engine.mjs brief-figs.mjs",
        "stream:set": "node scripts/engine.mjs stream-set.mjs",
+       "stream:rename": "node scripts/engine.mjs stream-rename.mjs",
+       "stream:merge": "node scripts/engine.mjs stream-merge.mjs",
        "shell:put": "node scripts/engine.mjs shell-put.mjs",
+       "inbox": "node scripts/engine.mjs review-inbox.mjs",
        "share": "node scripts/engine.mjs share.mjs",
        "url": "node scripts/engine.mjs show-url.mjs",
        "test": "node scripts/engine.mjs npm-test"
@@ -103,6 +109,8 @@ CDKで1つのスタックを作ります。ページはS3に置いてCloudFront�
    ```text
    .share-salt
    .signing-key
+   .signing-key-previous
+   .session-key
    site/
    cdk.out/
    cdk-outputs.json
@@ -135,7 +143,7 @@ CDKで1つのスタックを作ります。ページはS3に置いてCloudFront�
 | ページの削除 | `npm run page:remove -- <slug>` |
 | テーマの見出しと期限の設定 | `npm run stream:set -- <キー> --label 見出し --due 2026-12-01=本番` |
 | 画面（シェル）の再送 | `npm run shell:put` |
-| 期限付きの共有URLの発行 | `npm run share -- <slug> [--days 7]` |
+| 期限付きの共有URLの発行 | `npm run share -- <slug> [--days 30]` |
 
 同じパスのHTMLを追加し直すと、同じ slug とURLのまま中身が更新されます。削除したページの slug は索引に残るので、後から別のページに割り当てられることはありません。
 
@@ -148,12 +156,61 @@ CDKで1つのスタックを作ります。ページはS3に置いてCloudFront�
 | `stackName` / `resourcePrefix` | スタック名と、名前を固定するリソースの接頭辞 |
 | `pageIndex` | 一覧の正本。`live` で DynamoDB の索引を正本にする |
 | `linkPageStyle` | `true` で、配る写しの既定スタイルシートを `/brief.css` への参照にする |
+| `shellVersion` | `next` で今の画面を使う。書かないと以前の画面になる |
 | `siteTheme` | 画面のテーマ。既定は `glass` |
 | `themesDir` | インスタンスで追加するテーマのフォルダ |
 | `contentRoots` | ページと画像の取得を許可するフォルダの範囲 |
 | `shareOrigin` | 共有URLのオリジン。省略時は `customDomainName` |
 | `allowedCidrsFile` | 特定のネットワークだけに見せる共有URLで許可するIPの一覧 |
 | `authText` | ログイン画面と再閲覧のお願いの画面に出す例文と連絡先 |
+
+## インボックスの安全対策
+
+インボックスには、エージェントに実行させる依頼が入ります。知らない相手の依頼を実行しないよう、端末の登録には期限と通知があり、承認なしで進める依頼には署名を付けられます。
+
+### 端末の登録
+
+PCは、画面で発行した登録コードを使って `npm run inbox -- pair <登録コード>` で登録します。登録した端末の扱いは次のとおりです。
+
+- 登録は180日で切れます。期限は `npm run inbox -- device` で確認でき、切れたら登録し直します
+- 端末を登録すると、インボックスに知らせのカードが届きます。本人が画面で返事をするまで、端末からは閉じられません
+- 端末からは、自分が登録したカード、本人がスマホから入れた依頼、閲覧のリクエスト、端末どうしで受け渡すカードを読めます
+
+### 依頼の署名
+
+セッションIDを `routine-handoff-auto` にしたカードは、受け取った端末のエージェントが承認を待たずに進めます。インボックスの表はAWSの権限があれば直接書けるので、この種類のカードは送る側で署名し、受け取る側で署名を検証してから使ってください。
+
+1. 送る端末で鍵を作ります。秘密鍵は `~/.config/kyoyukun/card-seal/key.pem` に保存され、画面には公開鍵だけが出ます
+
+   ```bash
+   node scripts/card-seal.mjs keygen
+   ```
+
+2. 表示された公開鍵を、受け取る端末の `~/.config/kyoyukun/card-seal/trusted/<端末名>.pem` に保存します。公開鍵はインボックスを使わずに運びます
+
+3. 送る端末で、カードに署名してからインボックスへ入れます。`card.json` には `title`・`question`・`context`・`recommendation` を書きます
+
+   ```bash
+   node scripts/card-seal.mjs sign --session routine-handoff-auto < card.json > signed.json
+   ```
+
+   ```bash
+   MY_BRIEFS_HOME=<インスタンス> node scripts/review-inbox.mjs push --session routine-handoff-auto --file signed.json
+   ```
+
+4. 受け取る端末では、受付の出力を `verify` に通してからエージェントへ渡します
+
+   ```bash
+   MY_BRIEFS_HOME=<インスタンス> node scripts/review-inbox.mjs inbox | node scripts/card-seal.mjs verify
+   ```
+
+検証に通ったカードは `routineAutoRuns` に残り、通らなかったカードは理由と一緒に `heldAutoRuns` へ移ります。公開鍵を1つも登録していない端末では、すべて `heldAutoRuns` になります。署名の期限は14日で、同じ署名を別のカードに付け替えても通りません。署名の対象は件名・状況・推奨・種類・セッションIDです。`question` は受付の出力に含まれないので、作業の内容は `recommendation` に書きます。
+
+`verify` を通さない `inbox` の出力には、署名の無いカードも含まれます。エージェントに渡す手順には、必ず `verify` を通したコマンドを書いてください。
+
+### 受け渡しの停止
+
+スマホからインボックスへ「受け渡し停止」とだけ送ると、次に `verify` を実行した端末から順に、承認なしの依頼を進めなくなります。停止の依頼は、すべての端末で `verify` を実行するまで閉じないでください。再開するときは、停止の依頼を閉じてから、それぞれの端末で `node scripts/card-seal.mjs resume` を実行します。
 
 ## 閲覧面の分離
 
@@ -173,6 +230,16 @@ CDKで1つのスタックを作ります。ページはS3に置いてCloudFront�
 
 Cookie が切れたときは、管理面でログインし直すとページへ戻ります。共有URL・公開ページ・プレビュー画像は今までどおり関数で判定するので、発行済みのURLの形は変わりません。戻すときは `cdk.json` から `signedViews` を消して deploy します。
 
+### ログインの鍵を分ける
+
+`signedViews` を使うインスタンスでは、ログインの署名と共有URLの署名を別の鍵に分けられます。片方の鍵が漏れても、もう片方の署名は作れません。
+
+1. インスタンスに `.session-key` を作り、32文字以上のランダムな値を書きます
+2. 同じ値を SSM Parameter Store の SecureString に保存し、その名前を `cdk.json` の context の `ownerSessionParameterName` に書きます
+3. deploy します。本人は一度ログインし直します
+
+発行済みの共有URLはそのまま使えます。deploy 前の差分は `node scripts/engine.mjs cdk.mjs diff` で確認します。この経由の出力では、署名鍵が `<署名鍵>` に置き換わります。`cdk diff` を直接実行すると鍵の値が表示されるので使わないでください。
+
 ## テーマの追加
 
 画面のテーマは `shell/themes/<名前>.css`、ページのテーマは既定スタイルシート `page-style/brief.css` の末尾へ追加するスタイルです。エンジンには `glass` が同梱されています。自分のテーマを使うときは、インスタンスの `themesDir` に `shell/<名前>.css` と `page/<名前>.css` を置き、`siteTheme` にその名前を書きます。ページのテーマの記述例は `examples/themes/page/` にあります。
@@ -182,9 +249,11 @@ Cookie が切れたときは、管理面でログインし直すとページへ�
 `.share-salt` は、署名鍵と公開ページのURLの末尾の両方に使われています。書き換えると発行済みのURLが開けなくなるので、署名鍵だけを更新するときはインスタンスに `.signing-key` を作ります。
 
 1. `.signing-key` に24文字以上のランダムな値を書く
-2. `instance.json` に `legacyShareKeyUntil`（更新した時刻に30日と1時間を足した unix 秒）を書く
+2. `instance.json` に `legacyShareKeyUntil`（更新した時刻に90日と1時間を足した unix 秒）を書く
 3. SSM のセッション署名の鍵を `.signing-key` の値で上書きする
 4. deploy と publish を実行する
+
+2回目以降の更新では、手順1の前に今の `.signing-key` の値を `.signing-key-previous` へ写します。使える古い鍵は1つ前だけなので、前回の `legacyShareKeyUntil` を過ぎてから更新してください。
 
 更新前に発行した共有URLのうち、期限が `legacyShareKeyUntil` までのものだけが開けます。
 
@@ -193,6 +262,8 @@ Cookie が切れたときは、管理面でログインし直すとページへ�
 ```bash
 MY_BRIEFS_HOME=<インスタンス> npm test
 ```
+
+テストはインスタンスの `pages.yaml` を読みます。無いときは、`streams: {}` と `pages: []` の2行を書いたファイルを置いてから実行します。
 
 ## 0.3.0 からの移行
 

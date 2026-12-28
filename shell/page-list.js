@@ -233,7 +233,11 @@
     return Date.parse(page.date) > Date.parse(entry.v);
   };
 
+  // Claude の作業記録で、本人が読まなくてよい固定ページ。毎日・毎週更新されて新着を埋めるので、新着にしない
+  const QUIET_PAGES = /(^|\/)(tidy\/tidy-latest)\.html$/;
+
   const isNew = (page, readMarks = {}) => {
+    if (QUIET_PAGES.test(page.source ?? '')) return false;
     if (!isUnread(page, readMarks)) return false;
     const updated = Date.parse(page.date);
     return Number.isFinite(updated) && Date.now() - updated < NEW_WINDOW_DAYS * 86400000;

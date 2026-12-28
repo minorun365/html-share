@@ -11,7 +11,7 @@ const shellDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '
 const targets = [
   { file: 'mobile-page-shell.js', handler: "issue.addEventListener('click'", copy: 'copyText(' },
   { file: 'index.html', handler: "pageShareIssue.addEventListener('click'", copy: 'copyShareText(' },
-];
+].flatMap((target) => [target, { ...target, file: `stable/${target.file}` }]);
 const problems = [];
 for (const { file, handler, copy } of targets) {
   const source = readFileSync(path.join(shellDir, file), 'utf8');
@@ -22,6 +22,9 @@ for (const { file, handler, copy } of targets) {
   if (!firstAwait || firstAwait[1] !== copy) {
     problems.push(`${file}: 発行ボタンの最初の await が ${firstAwait ? firstAwait[1] : '無し'}。署名を待つ前に ${copy} でコピーを始めること`);
   }
+  // 発行の操作を増やさない。確認を出すのは IP制限なしのときだけで、中身の検査は画面の外（hook と git-ship）で行う
+  if ((body.match(/confirm\w*\(/g) ?? []).length !== 1 || !/mode === 'p' &&\s*!confirm\(/.test(body)) problems.push(`${file}: 発行ボタンの確認が、IP制限なしの1回だけになっていない`);
+  if (/share-check/.test(source)) problems.push(`${file}: 発行の前に中身の検査を挟んでいる`);
   if (/(^|[^.\w])prompt\(\s*['"`]/m.test(source)) problems.push(`${file}: prompt() を使っている。OK を押してもコピーされず、前のURLが残る`);
   if (!/new ClipboardItem\(/.test(source)) problems.push(`${file}: ClipboardItem でのコピーが無い`);
 }

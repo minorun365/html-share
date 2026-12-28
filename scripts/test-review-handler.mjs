@@ -31,8 +31,15 @@ class FakeDdb {
       return { Item: this.copy(this.items.get(this.key(input.Key))) };
     }
     if (name === 'QueryCommand') {
+      // 本物と同じく sk の順に並べ、1回に返す件数を切って続きの印を付ける
+      const all = [...this.items.values()].filter((item) => item.pk === input.ExpressionAttributeValues[':pk'])
+        .sort((a, b) => (String(a.sk) < String(b.sk) ? -1 : 1));
+      const from = input.ExclusiveStartKey ? all.findIndex((item) => item.sk === input.ExclusiveStartKey.sk) + 1 : 0;
+      const page = all.slice(from, from + Math.min(input.Limit ?? 200, 200));
+      const last = page.at(-1);
       return {
-        Items: [...this.items.values()].filter((item) => item.pk === input.ExpressionAttributeValues[':pk']).map(this.copy),
+        Items: page.map(this.copy),
+        ...(from + page.length < all.length ? { LastEvaluatedKey: { pk: last.pk, sk: last.sk } } : {}),
       };
     }
     if (name === 'TransactWriteCommand') {
@@ -45,6 +52,8 @@ class FakeDdb {
       pair.claimedAt = now;
       const device = input.TransactItems[1].Put.Item;
       this.items.set(this.key(device), this.copy(device));
+      const notice = input.TransactItems[2].Put.Item;
+      this.items.set(this.key(notice), this.copy(notice));
       return {};
     }
     if (name === 'UpdateCommand' && input.Key.sk === 'PREFERENCES') {
@@ -237,6 +246,21 @@ const shelfAddedKept = JSON.parse((await handler(event('GET', '/api/preferences'
 assertSame(shelfAddedKept.shelfAdded, ['book', 'talk'], 'shelfAdded を保存・保持できません');
 assertSame(shelfAddedKept.shelfDone, ['slack-a', 'talk-b'], 'shelfAdded だけの PUT で shelfDone が消えています');
 
+// 付け外しの合成：画面が最後に受け取った値（base）との差だけを当て、日時つきで記録する
+await handler(event('PUT', '/api/preferences', {
+  owner: true,
+  body: {
+    recentSources: [], shelfDone: ['slack-a', 'talk-b'], shelfAdded: ['old', 'book', 'talk', 'new'], starredSources: [],
+    base: { starredSources: ['@stream:gone'], shelfDone: ['slack-a', 'talk-b'], shelfAdded: ['old', 'book', 'talk'] },
+  },
+}));
+const merged = JSON.parse((await handler(event('GET', '/api/preferences', { owner: true }))).body);
+assertSame(merged.shelfAdded, ['book', 'talk', 'new'], '古い画面の保存で、外したピンが戻っています');
+const savedLog = () => ddb.items.get('OWNER|PREFERENCES').pinLog.map(({ field, value, on }) => [field, value, on]);
+assertSame(savedLog(), [['shelfAdded', 'new', true]], '付け外しの記録が違います');
+await handler(event('PUT', '/api/preferences', { owner: true, body: { recentSources: [] } }));
+assertSame(savedLog(), [['shelfAdded', 'new', true]], '既読だけの保存で付け外しの記録が消えています');
+
 const pairingResponse = await handler(event('POST', '/api/pairings', { owner: true, body: {} }));
 assert(pairingResponse.statusCode === 201, 'ペアリングコードを発行できません');
 const pairing = JSON.parse(pairingResponse.body);
@@ -246,6 +270,48 @@ const claimResponse = await handler(event('POST', '/api/pairings/claim', {
 }));
 assert(claimResponse.statusCode === 200, 'Macを登録できません');
 const { deviceToken } = JSON.parse(claimResponse.body);
+
+// 端末を登録すると本人への知らせが1枚立ち、本人が押すまで端末からは閉じられない
+{
+  const notice = [...ddb.items.values()].find((item) => item.sessionId === 'routine-device-added');
+  assert(notice?.title.includes('Test Mac') && notice.kind === 'todo', '端末の登録が本人へ知らされません');
+  const early = await handler(event('POST', `/api/reviews/${notice.id}/complete`, { token: deviceToken, body: {} }));
+  assert(early.statusCode === 409, '登録した端末が、本人の見る前に知らせを閉じています');
+  ddb.items.get(`TASK|${notice.id}`).status = 'answered';
+  const later = await handler(event('POST', `/api/reviews/${notice.id}/complete`, { token: deviceToken, body: {} }));
+  assert(later.statusCode === 200, '本人が確認した知らせを閉じられません');
+  ddb.items.delete(`TASK|${notice.id}`);
+}
+
+// 別の端末が立てたカードは、端末間の受け渡しだけが見えて閉じられる
+{
+  const put = (id, sessionId) => ddb.items.set(`TASK|${id}`, {
+    pk: 'TASK', sk: id, id, source: 'claude-code', deviceId: 'other', sessionId, status: 'waiting', createdAt: 'x', updatedAt: 'x',
+  });
+  const shared = ['routine-handoff', 'routine-handoff-auto', 'handoff-recipe', 'handoff-recipe-failed', 'personal-sign', 'handoff-stop'];
+  shared.forEach((sessionId, i) => put(`aaaa-${i}`, sessionId));
+  put('bbbb-0', 'other-session');
+  const list = JSON.parse((await handler(event('GET', '/api/reviews', { token: deviceToken }))).body);
+  assertSame(list.items.map((item) => item.sessionId).sort(), [...shared].sort(), '別の端末のカードの見え方が違います');
+  assert(list.deviceExpiresAt === new Date((timestamp + 180 * 86400) * 1000).toISOString(), '端末の期限を返していません');
+  const close = (id) => handler(event('POST', `/api/reviews/${id}/complete`, { token: deviceToken, body: {} }));
+  assert((await close('aaaa-0')).statusCode === 200, '別の端末からの引き継ぎを閉じられません');
+  assert((await close('bbbb-0')).statusCode === 404, '別の端末の無関係なカードを閉じられます');
+  for (const id of [...shared.map((_, i) => `aaaa-${i}`), 'bbbb-0']) ddb.items.delete(`TASK|${id}`);
+}
+
+// 登録から180日を過ぎた端末と、登録日の無い端末は通さない
+{
+  const row = [...ddb.items.values()].find((item) => item.pk === 'DEVICE');
+  const { createdAt } = row;
+  const status = async () => (await handler(event('GET', '/api/reviews', { token: deviceToken }))).statusCode;
+  row.createdAt = new Date((timestamp - 181 * 86400) * 1000).toISOString();
+  assert((await status()) === 401, '期限の切れた端末が通っています');
+  delete row.createdAt;
+  assert((await status()) === 401, '登録日の無い端末が通っています');
+  row.createdAt = createdAt;
+  assert((await status()) === 200, '期限内の端末が通りません');
+}
 
 const createResponse = await handler(event('POST', '/api/reviews', {
   token: deviceToken,
@@ -411,6 +477,18 @@ const inboxResponse = await handler(event('GET', '/api/reviews', { token: device
 const inboxItems = JSON.parse(inboxResponse.body).items.filter((item) => item.source === 'owner');
 assert(inboxItems.length === 2, `Macから本人起票の依頼を取得できません（${inboxItems.length}件）`);
 assert(inboxItems.some((item) => item.id === request.id), '起票した依頼がMacから見えていません');
+
+// 済んだカードが200件を超えても、sk が後ろのカードまで見える（途中で切ると、待ちのカードを誰も拾えない）
+{
+  const inbox = JSON.parse(inboxResponse.body).items[0];
+  const base = ddb.items.get(`TASK|${inbox.id}`);
+  const ids = [...Array(230)].map((_, i) => `0000${String(i).padStart(4, '0')}`);
+  for (const id of ids) ddb.items.set(`TASK|${id}`, { ...base, sk: id, id, status: 'completed' });
+  ddb.items.set('TASK|zzzz', { ...base, sk: 'zzzz', id: 'zzzz', status: 'waiting' });
+  const res = await handler(event('GET', '/api/reviews', { token: deviceToken, query: { status: 'waiting' } }));
+  assert(JSON.parse(res.body).items.some((item) => item.id === 'zzzz'), '200件より後ろの待ちカードが一覧に出ていません');
+  for (const id of [...ids, 'zzzz']) ddb.items.delete(`TASK|${id}`);
+}
 
 const completeRequestResponse = await handler(event('POST', `/api/reviews/${request.id}/complete`, {
   token: deviceToken,

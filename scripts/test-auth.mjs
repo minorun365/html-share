@@ -10,7 +10,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
 const require = createRequire(import.meta.url);
 const shareKey = 'test-share-signing-key';
-const ranges = [[3_325_256_768, 3_325_256_768]]; // 198.51.100.64/32
+const ranges = [[3_405_803_786, 3_405_803_786]]; // 203.0.113.10/32
 
 // 'personal-note' は個人のページ（持ち主の対応表に載っている）。'demo' は対応表に無いので仕事のページ
 // 'cert-drill' は仕事・個人の両方の一覧に出すページ（値 'both'。実体は仕事の置き場所）
@@ -54,7 +54,7 @@ const publicResult = await handler(event(timedUri({ expiresAt: future })));
 assert(publicResult.uri === '/pages/demo/index.html', '公開リンクを実体パスへ書き換えられません');
 
 const internalAllowed = await handler(event(timedUri({ mode: 'i', expiresAt: future }), {
-  ip: '198.51.100.64',
+  ip: '203.0.113.10',
 }));
 assert(internalAllowed.uri === '/pages/demo/index.html', '社内リンクを許可できません');
 
@@ -107,30 +107,64 @@ assert(expiredTampered.statusCode === 403, '署名の合わない期限切れURL
   const extended = loadAuthFunction({ shareKey, ranges, owners: {
     [`ex:i:${oldExpiry}:demo`]: String(nowSec + 10 * 86400),
     [`ex:p:${oldExpiry}:lapsed`]: String(nowSec - 60),
-    [`ex:p:${oldExpiry}:toolong`]: String(nowSec + 90 * 86400),
+    [`ex:p:${oldExpiry}:toolong`]: String(nowSec + 120 * 86400),
     [`ex:p:${oldExpiry}:stopped`]: String(nowSec + 86400), 'rv:stopped': '1',
   } });
-  const ok = await extended(event(timedUri({ mode: 'i', expiresAt: oldExpiry }), { ip: '198.51.100.64' }));
+  const ok = await extended(event(timedUri({ mode: 'i', expiresAt: oldExpiry }), { ip: '203.0.113.10' }));
   assert(ok.uri === '/pages/demo/index.html', '延ばした期限切れURLが開けません');
   const outside = await extended(event(timedUri({ mode: 'i', expiresAt: oldExpiry })));
   assert(outside.statusCode === 403 && !outside.uri, '延ばした社内限定URLが社外から開けてしまいます');
-  const otherUrl = await extended(event(timedUri({ mode: 'i', expiresAt: oldExpiry - 1 }), { ip: '198.51.100.64' }));
+  const otherUrl = await extended(event(timedUri({ mode: 'i', expiresAt: oldExpiry - 1 }), { ip: '203.0.113.10' }));
   assert(otherUrl.statusCode === 302, '延ばしていない別のURLまで通しています');
   const otherMode = await extended(event(timedUri({ mode: 'p', expiresAt: oldExpiry })));
   assert(otherMode.statusCode === 302, '範囲の違うURLまで延長で通しています');
   const lapsed = await extended(event(timedUri({ expiresAt: oldExpiry, slug: 'lapsed' })));
   assert(lapsed.statusCode === 302, '延ばした期限も過ぎたURLを通しています');
   const capped = await extended(event(timedUri({ expiresAt: oldExpiry, slug: 'toolong' })));
-  assert(capped.statusCode === 302, '30日を超えて延ばした値を通しています');
+  assert(capped.statusCode === 302, '90日を超えて延ばした値を通しています');
   const stoppedExt = await extended(event(timedUri({ expiresAt: oldExpiry, slug: 'stopped' })));
   assert(stoppedExt.statusCode === 403, '止めたページを延長で通しています');
 }
 
-// 期限は最長30日。それより先の期限は、署名が正しくても止める
-const tooLong = await handler(event(timedUri({ expiresAt: Math.floor(Date.now() / 1000) + 90 * 86400 })));
-assert(tooLong.statusCode === 403, '30日を超える期限の共有URLが通ってしまいます');
-const thirtyDays = await handler(event(timedUri({ expiresAt: Math.floor(Date.now() / 1000) + 30 * 86400 })));
-assert(thirtyDays.statusCode !== 403, '30日の共有URLが止まってしまいます');
+// 別の共有くんへ移したページ（KeyValueStore の fw:<範囲>:<元の期限>:<slug>）は、発行し直したURLへ転送する
+{
+  const nowSec = Math.floor(Date.now() / 1000);
+  const oldExpiry = nowSec - 7 * 86400;
+  const target = (slug) => `https://other.example.com/s/p/${nowSec + 80 * 86400}/${'a'.repeat(64)}/${slug}/index.html`;
+  const forwarded = loadAuthFunction({ shareKey, ranges, owners: {
+    [`fw:p:${oldExpiry}:moved`]: `${nowSec + 80 * 86400} ${target('moved')}`,
+    [`fw:p:${oldExpiry}:lapsedfw`]: `${nowSec - 60} ${target('lapsedfw')}`,
+    [`fw:p:${oldExpiry}:badfw`]: `${nowSec + 86400} https://evil.example.com/phish`,
+    [`fw:p:${oldExpiry}:stoppedfw`]: `${nowSec + 86400} ${target('stoppedfw')}`, 'rv:stoppedfw': '1',
+  } });
+  const moved = await forwarded(event(timedUri({ expiresAt: oldExpiry, slug: 'moved' })));
+  assert(moved.statusCode === 302 && moved.headers.location.value === target('moved'), '移したページの配ったURLが転送されません');
+  const otherFrom = await forwarded(event(timedUri({ expiresAt: oldExpiry - 1, slug: 'moved' })));
+  assert(otherFrom.statusCode === 302 && otherFrom.headers.location.value.startsWith('/auth/reshare'), '転送していない別のURLまで転送しています');
+  const lapsedFw = await forwarded(event(timedUri({ expiresAt: oldExpiry, slug: 'lapsedfw' })));
+  assert(lapsedFw.headers.location.value.startsWith('/auth/reshare'), '期限の過ぎた転送を使っています');
+  const badFw = await forwarded(event(timedUri({ expiresAt: oldExpiry, slug: 'badfw' })));
+  assert(badFw.headers.location.value.startsWith('/auth/reshare'), '共有URLの形でない転送先へ送っています');
+  const liveExpiry = nowSec + 7 * 86400;
+  const early = loadAuthFunction({ shareKey, ranges, owners: {
+    [`fw:p:${liveExpiry}:moved`]: `${nowSec + 80 * 86400} ${target('moved')}`,
+    [`fw:p:${liveExpiry}:stoppedfw`]: `${nowSec + 86400} ${target('stoppedfw')}`, 'rv:stoppedfw': '1',
+  } });
+  const movedEarly = await early(event(timedUri({ expiresAt: liveExpiry, slug: 'moved' })));
+  assert(movedEarly.statusCode === 302 && movedEarly.headers.location.value === target('moved'), '期限前に移したページの配ったURLが転送されません');
+  const stayed = await early(event(timedUri({ expiresAt: liveExpiry + 1, slug: 'moved' })));
+  assert(stayed.uri === '/pages/moved/index.html', '転送していない期限前のURLまで転送しています');
+  const stoppedEarly = await early(event(timedUri({ expiresAt: liveExpiry, slug: 'stoppedfw' })));
+  assert(stoppedEarly.statusCode === 403, '止めたページを期限前の転送で通しています');
+  const stoppedFw = await forwarded(event(timedUri({ expiresAt: oldExpiry, slug: 'stoppedfw' })));
+  assert(stoppedFw.statusCode === 403, '止めたページを転送しています');
+}
+
+// 期限は最長90日。それより先の期限は、署名が正しくても止める
+const tooLong = await handler(event(timedUri({ expiresAt: Math.floor(Date.now() / 1000) + 91 * 86400 })));
+assert(tooLong.statusCode === 403, '90日を超える期限の共有URLが通ってしまいます');
+const ninetyDays = await handler(event(timedUri({ expiresAt: Math.floor(Date.now() / 1000) + 90 * 86400 })));
+assert(ninetyDays.statusCode !== 403, '90日の共有URLが止まってしまいます');
 
 // revoke: true にしたページは、署名と期限が正しくても止まる。ほかのページは巻き込まない
 const revoked = await handler(event(timedUri({ expiresAt: future, slug: 'stopped' })));
@@ -228,7 +262,7 @@ assert(
 
 // 社内 IP から来たクローラーには、本物のページを返す（プレビューで上書きしない）
 const internalIpCrawler = await handler(
-  crawlerEvent(timedUri({ mode: 'i', expiresAt: future }), { ip: '198.51.100.64' }),
+  crawlerEvent(timedUri({ mode: 'i', expiresAt: future }), { ip: '203.0.113.10' }),
 );
 assert(
   internalIpCrawler.uri === '/pages/demo/index.html',
@@ -243,6 +277,18 @@ assert(
 );
 const ogImageFromCrawler = await handler(crawlerEvent('/og/internal.jpg'));
 assert(ogImageFromCrawler.uri === '/og/internal.jpg', '社内限定リンク共通の画像が取れません');
+// LINE にだけ横長の画像を返す。Slack・X・Teams は正方形のまま
+for (const [ua, name, want] of [
+  ['facebookexternalhit/1.1;line-poker/1.0', 'card', 'card-line'],
+  ['facebookexternalhit/1.1;line-poker/1.0', 'internal', 'internal-line'],
+  ['Slack-ImgProxy (+https://api.slack.com/robots)', 'card', 'card'],
+  ['Twitterbot/1.0', 'card', 'card'],
+  ['facebookexternalhit/1.1', 'card', 'card'],
+]) {
+  const image = event(`/og/${name}.jpg`);
+  image.request.headers = { ...image.request.headers, 'user-agent': { value: ua } };
+  assert((await handler(image)).uri === `/og/${want}.jpg`, `${ua} に返す画像が違います`);
+}
 
 // アイコンは Cookie 無しで取れること。iPhone のホーム画面追加は Cookie を持たずに取りに来る
 for (const uri of [

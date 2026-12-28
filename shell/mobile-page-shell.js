@@ -12,7 +12,10 @@
         // 開くたびに端末への保存（スター付き＋直近1週間）を頼む。閲覧面を分けたインスタンスでは、一覧の枠の中のページは
         // 上のバー（list.json の取得）を出さないので、こう頼まないと閲覧面の SW の同期が初回の1度しか走らない
         .then(() => navigator.serviceWorker.ready)
-        .then((registration) => registration.active?.postMessage({ type: 'offline-sync' }))
+        // 頼むのは表示が落ち着いてから。開いた直後に走らせると、読んでいるページの通信を遅くする
+        .then((registration) => setTimeout(() => {
+          if (document.visibilityState === 'visible') registration.active?.postMessage({ type: 'offline-sync' });
+        }, 20 * 1000))
         .catch((error) => console.warn('Service Worker を登録できませんでした', error));
     };
     if (document.readyState === 'complete') registerOfflineWorker();
@@ -130,7 +133,14 @@
         .action:disabled:hover { background: transparent; }
       }
       /* display を持つ要素は hidden 属性だけでは隠れないので、明示的に落とす */
-      .action-menu[hidden], .share-panel[hidden], .share-toast[hidden], .popover-dismiss[hidden] { display: none; }
+      .action-menu[hidden], .share-panel[hidden], .share-toast[hidden], .popover-dismiss[hidden], .update[hidden] { display: none; }
+      .update {
+        position: fixed; left: 50%; transform: translateX(-50%); pointer-events: auto;
+        bottom: calc(env(safe-area-inset-bottom, 0px) + 1.2rem);
+        min-height: 2.5rem; padding: .5rem 1.1rem; border: 0; border-radius: 999px;
+        background: #0a4695; color: #fff; font: inherit; font-size: .88rem; font-weight: 700; white-space: nowrap;
+        box-shadow: 0 .4rem 1.2rem rgba(14, 13, 106, .28); cursor: pointer;
+      }
       .popover-dismiss {
         position: fixed; inset: 0; z-index: 2147483002;
         background: transparent;
@@ -236,7 +246,7 @@
     </div>
     <div class="share-panel" aria-label="共有URLの発行" hidden>
       <label>公開範囲<select class="scope"><option value="i">社内限定</option><option value="p">IP制限なし</option></select></label>
-      <label>有効日数<select class="days"><option>1</option><option>3</option><option selected>7</option><option>14</option><option>30</option></select></label>
+      <label>有効日数<select class="days"><option>1</option><option>3</option><option>7</option><option>14</option><option selected>30</option><option>90</option></select></label>
       <button class="issue" type="button">発行してコピー</button>
       <div class="share-fallback" role="alert" hidden>
         <p class="share-fallback-note"></p>
@@ -244,6 +254,7 @@
         <button class="copy-again" type="button">コピー</button>
       </div>
     </div>
+    <button class="update" type="button" hidden>新しい版を表示</button>
     <div class="share-toast" role="status" hidden>
       <strong>コピーしました</strong>
       <span class="toast-meta"></span>
@@ -300,6 +311,8 @@
   // 消さずに預かって書き戻すときに一緒に送る。保存値を読めていないうちはスターを送らない
   let foreignStarred = [];
   let starsLoaded = false;
+  // サーバーと最後に合わせたスター。保存ではここからの差だけが反映される（ほかの画面の付け外しを戻さない）
+  let starredBase = [];
   let hiddenSources = new Set();
   let preferencesReady = false;
   // { ページの source: 開いたときの更新日時 }。更新日時ごと持つので、再更新で自動的に未読へ戻る
@@ -369,13 +382,18 @@
       // PUT は項目まるごとの上書きなので、既読も必ず一緒に送る。
       // 省くと保存済みの既読が消え、全ページが新着へ戻ってしまう。
       // 本文は送る直前に組み立て、待っている間の変更を取りこぼさない
+      const sent = starsLoaded ? [...new Set([...starredSources, ...foreignStarred])] : undefined;
       const body = JSON.stringify({
-        starredSources: starsLoaded ? [...new Set([...starredSources, ...foreignStarred])] : undefined,
+        starredSources: sent,
+        base: sent && { starredSources: starredBase },
         recentSources: [],
         hiddenSources: [...hiddenSources],
         readMarks,
       });
-      return preferencesApi({ method: 'PUT', body });
+      return preferencesApi({ method: 'PUT', body }).then((saved) => {
+        if (sent) starredBase = sent;
+        return saved;
+      });
     });
     return pendingSync;
   }
@@ -406,7 +424,7 @@
   }
 
   async function signShare(payload) {
-    if (ON_CONTENT) {
+    if (ADMIN_ORIGIN) {
       // 閲覧面には署名鍵が無い。管理面が本人確認のうえで署名だけ返す（functions/view-bridge.js の /sign）
       const [mode, expiresAt, slug] = payload.split(':');
       const response = await fetch(`${ADMIN_ORIGIN}/sign?m=${mode}&e=${expiresAt}&s=${encodeURIComponent(slug)}`, {
@@ -429,7 +447,21 @@
   }
 
 
-  nav.addEventListener('click', () => { location.href = HOME_URL; });
+  // 同じタブの一覧から開いて、ほかへ移っていなければ、履歴で戻る（見ていた一覧の同じ位置へすぐ着く）。
+  // それ以外は一覧を開き直す。一覧は、出る前の状態を自分で覚えている（shell/index.html の initialState）
+  const fromList = /^kv-list:(\d+)$/.exec(window.name);
+  window.name = fromList ? '' : window.name;
+  let homeTimer = 0;
+  function goHome() {
+    if (fromList && history.length === Number(fromList[1]) + 1) {
+      history.back();
+      homeTimer = setTimeout(() => { location.href = HOME_URL; }, 900);
+      return;
+    }
+    location.href = HOME_URL;
+  }
+  addEventListener('pagehide', () => clearTimeout(homeTimer));
+  nav.addEventListener('click', goHome);
 
   more.addEventListener('click', () => {
     const willOpen = actionMenu.hidden && sharePanel.hidden;
@@ -468,7 +500,7 @@
       await persistPreferences();
       // ここに留まると、読み込み直した拍子にまた既読へ倒れる。
       // 一覧へ戻して、黄色い「新着」に戻ったことをその場で見せる
-      location.href = HOME_URL;
+      goHome();
     } catch (error) {
       if (previousMark === undefined) delete readMarks[currentPage.source];
       else readMarks[currentPage.source] = previousMark;
@@ -495,7 +527,7 @@
     starredSources = starredSources.filter((sourceValue) => sourceValue !== currentPage.source);
     try {
       await persistPreferences();
-      location.href = HOME_URL;
+      goHome();
     } catch (error) {
       hiddenSources = previousHidden;
       starredSources = previousStarred;
@@ -582,8 +614,8 @@
   issue.addEventListener('click', async () => {
     if (!currentPage) return;
     const mode = $('.scope').value;
-    // 上限は30日（2026-10-29 決定）。関所（functions/auth.js）も30日を超える期限を拒否する
-    const days = Math.min(Number($('.days').value), 30);
+    // 上限は90日。関所（functions/auth.js）も90日を超える期限を拒否する
+    const days = Math.min(Number($('.days').value), 90);
     if (
       mode === 'p' &&
       !confirm(`「${currentPage.title}」をIP制限なしで${days}日間共有します。よろしいですか？`)
@@ -643,9 +675,35 @@
   readMarksFromStorage();
   const hadLocalReadMarks = knowsReadMarks;
 
+  // ── 新しい版の案内 ──
+  // 前面に戻ったとき、このページが載せ直されていたら上端に出す。読んでいる途中で勝手に替えない
+  const LIST_URL = `/list.json?account=${IS_ME ? 'me' : 'work'}`;
+  const tagOf = (response) => (response.headers.get('etag') ?? '').replace(/^W\//, '');
+  const update = $('.update');
+  let listTag = '';
+  let checkedAt = Date.now();
+  async function checkForUpdate() {
+    if (document.visibilityState !== 'visible' || !currentPage || !listTag || Date.now() - checkedAt < 15000) return;
+    checkedAt = Date.now();
+    try {
+      const head = await fetch(LIST_URL, { method: 'HEAD', cache: 'no-store', redirect: 'manual' });
+      if (!head.ok || tagOf(head) === listTag) return;
+      const response = await fetch(LIST_URL, { cache: 'no-cache' });
+      if (!response.ok) return;
+      listTag = tagOf(response);
+      const latest = ((await response.json()).pages ?? []).find((page) => page.slug === currentSlug);
+      if (latest && latest.date !== currentPage.date) update.hidden = false;
+    } catch { /* 電波が無い。次に前面へ出たときにまた確かめる */ }
+  }
+  update.addEventListener('click', () => location.reload());
+  addEventListener('visibilitychange', checkForUpdate);
+  setInterval(checkForUpdate, 16000); // 開いたまま見ている間も案内を出す（中の15秒の間引きより少し長くする）
+  addEventListener('focus', checkForUpdate);
+  addEventListener('pageshow', (event) => { if (event.persisted) checkForUpdate(); });
+
   Promise.all([
-    fetch(`/list.json?account=${IS_ME ? 'me' : 'work'}`, { cache: 'no-store' }).then((response) => response.json()),
-    ON_CONTENT ? {} : fetch('/share-config.json', { cache: 'no-store' }).then((response) => response.json()),
+    fetch(LIST_URL, { cache: 'no-cache' }).then((response) => { listTag = tagOf(response); return response.json(); }),
+    ADMIN_ORIGIN ? {} : fetch('/share-config.json', { cache: 'no-store' }).then((response) => response.json()),
   ]).then(async ([manifest, shareConfig]) => {
     allPages = manifest.pages ?? [];
     const validSources = new Set(allPages.map((page) => page.source));
@@ -693,6 +751,7 @@
           starredSources = (saved.starredSources ?? []).filter(isValidStarValue);
           foreignStarred = (saved.starredSources ?? []).filter((value) => !isValidStarValue(value));
         }
+        starredBase = saved.starredSources ?? [];
         starsLoaded = true;
       } catch (error) {
         console.warn(error);

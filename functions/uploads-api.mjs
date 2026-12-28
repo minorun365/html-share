@@ -13,6 +13,8 @@
 // バケットのライフサイクルと DynamoDB の TTL が7日で消す（画面のスクショには
 // 人に見せない情報が写りうるので、用が済んだものを残さない）。
 
+import { queryAll } from './query-all.mjs';
+
 const UPLOAD_PK = 'UPLOAD';
 export const UPLOAD_TTL_SECONDS = 7 * 24 * 60 * 60;
 export const MAX_FILES = 20;
@@ -160,14 +162,13 @@ export async function handleUploadsRequest({
   if (method === 'GET' && pathname === '/api/uploads') {
     const currentDevice = await getDevice();
     if (!currentDevice) return json(401, { error: 'Macの登録が必要です' });
-    const result = await ddb.send(new commands.QueryCommand({
+    const rows = await queryAll(ddb, commands.QueryCommand, {
       TableName: tableName,
       KeyConditionExpression: 'pk = :pk',
       ExpressionAttributeValues: { ':pk': UPLOAD_PK },
       ConsistentRead: true,
-      Limit: 200,
-    }));
-    const ready = (result.Items ?? [])
+    });
+    const ready = rows
       .filter((item) => item.status === 'ready' && item.expiresAt > timestamp)
       .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
     const items = await Promise.all(ready.map(async (item) => ({

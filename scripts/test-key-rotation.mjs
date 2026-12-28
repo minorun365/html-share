@@ -14,8 +14,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const NEW = 'new-signing-key-0123456789abcdef';
 const OLD = 'old-share-salt-leaked-0123456789';
 const now = () => Math.floor(Date.now() / 1000);
-const UNTIL = now() + 30 * 86400 + 3600; // 替えた時刻＋30日＋1時間
-const ranges = [[3_325_256_768, 3_325_256_768]];
+const UNTIL = now() + 90 * 86400 + 3600; // 替えた時刻＋90日＋1時間
+const ranges = [[3_405_803_786, 3_405_803_786]];
 const CONTENT = 'https://pages.example.com';
 const owners = { 'personal-note': 'me' };
 
@@ -39,7 +39,7 @@ const single = loadAuthFunction(rotated); // 閲覧面を分けていないイ�
 for (const [name, gate] of [['閲覧面', content], ['分けていない関所', single]]) {
   // 新しい鍵の共有URLは開く
   assert((await gate(event(shareUri(NEW)))).uri === '/pages/demo/index.html', `${name}：新しい鍵の共有URLが開かない`);
-  // 替える前に配った共有URL（古い鍵・期限は30日以内）は、配ったURLのまま開く
+  // 替える前に配った共有URL（古い鍵・期限は90日以内）は、配ったURLのまま開く
   assert((await gate(event(shareUri(OLD)))).uri === '/pages/demo/index.html', `${name}：替える前に配った共有URLが開かない`);
   assert((await gate(event(shareUri(OLD, { expiresAt: UNTIL })))).uri === '/pages/demo/index.html', `${name}：期限ちょうどの古いURLが開かない`);
   // 古い鍵では、期限が UNTIL より先のURLを新しく作っても通らない
@@ -51,24 +51,24 @@ for (const [name, gate] of [['閲覧面', content], ['分けていない関所',
   // でたらめな鍵は通らない
   assert((await gate(event(shareUri('unknown-key')))).statusCode === 403, `${name}：知らない鍵のURLが通ってしまう`);
 }
-console.log('✅ 共有URL：新しい鍵と、替える前の鍵（期限が30日以内）だけが通る');
+console.log('✅ 共有URL：新しい鍵と、替える前の鍵（期限が90日以内）だけが通る');
 
-// 30日を過ぎたあとの状態（UNTIL が過去）：古い鍵のURLは、期限内のように見せかけても開かない
+// 90日を過ぎたあとの状態（UNTIL が過去）：古い鍵のURLは、期限内のように見せかけても開かない
 {
   const pastUntil = now() - 10;
   const later = loadContentFunction({ ...rotated, oldShareUntil: pastUntil });
   let res = await later(event(shareUri(OLD, { expiresAt: now() + 3600 })));
-  assert(res.statusCode === 403, '30日を過ぎたあと、古い鍵で新しく作った共有URLが開いてしまう');
+  assert(res.statusCode === 403, '90日を過ぎたあと、古い鍵で新しく作った共有URLが開いてしまう');
   res = await later(event(shareUri(OLD, { expiresAt: pastUntil - 100 })));
-  assert(res.statusCode === 302 && res.headers.location.value.includes('/auth/reshare'), '30日を過ぎたあと、配布済みの古いURLがリクエスト画面へ送られない');
-  assert((await later(event(shareUri(NEW)))).uri === '/pages/demo/index.html', '30日を過ぎたあと、新しい鍵のURLが開かない');
+  assert(res.statusCode === 302 && res.headers.location.value.includes('/auth/reshare'), '90日を過ぎたあと、配布済みの古いURLがリクエスト画面へ送られない');
+  assert((await later(event(shareUri(NEW)))).uri === '/pages/demo/index.html', '90日を過ぎたあと、新しい鍵のURLが開かない');
   // 閲覧面を分けていない関所でも同じ
   const laterSingle = loadAuthFunction({ ...rotated, oldShareUntil: pastUntil });
   res = await laterSingle(event(shareUri(OLD, { expiresAt: now() + 3600 })));
-  assert(res.statusCode === 403, '30日を過ぎたあと、分けていない関所で古い鍵の新しい共有URLが開いてしまう');
+  assert(res.statusCode === 403, '90日を過ぎたあと、分けていない関所で古い鍵の新しい共有URLが開いてしまう');
   res = await laterSingle(event(shareUri(OLD, { expiresAt: pastUntil - 100 })));
-  assert(res.statusCode === 302 && res.headers.location.value.includes('/auth/reshare'), '30日を過ぎたあと、分けていない関所で古いURLがリクエスト画面へ送られない');
-  console.log('✅ 30日を過ぎたあと：古い鍵のURLはリクエスト画面だけ');
+  assert(res.statusCode === 302 && res.headers.location.value.includes('/auth/reshare'), '90日を過ぎたあと、分けていない関所で古いURLがリクエスト画面へ送られない');
+  console.log('✅ 90日を過ぎたあと：古い鍵のURLはリクエスト画面だけ');
 }
 
 // 本人のログイン・閲覧用 Cookie・受け渡し・署名は、古い鍵では通らない
@@ -120,6 +120,7 @@ console.log('✅ 共有URL：新しい鍵と、替える前の鍵（期限が30�
   assert((await plain(event(shareUri(OLD)))).statusCode === 403, '替えていないインスタンスで、別の鍵の共有URLが通ってしまう');
   assert((await plain(event(shareUri('')))).statusCode === 403, '空の鍵で署名したURLが通ってしまう');
   const source = readFileSync(path.join(ROOT, 'bin', 'app.ts'), 'utf8');
-  assert(/legacyShareKey: rotated \? shareSalt : undefined/.test(source), '古い鍵を渡すのは .signing-key があるインスタンスだけ');
+  assert(/legacyShareKey: rotated \? previousKey : undefined/.test(source), '古い鍵を渡すのは .signing-key があるインスタンスだけ');
+  assert(/existsSync\(previousKeyFile\) \? readFileSync\(previousKeyFile, 'utf8'\)\.trim\(\) : shareSalt/.test(source), '1つ前の鍵は .signing-key-previous、無ければ .share-salt');
   console.log('✅ 替えていないインスタンスは今までどおり');
 }

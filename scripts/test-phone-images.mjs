@@ -9,6 +9,8 @@ function assert(condition, message) {
 }
 
 const dir = mkdtempSync(path.join(tmpdir(), 'phone-images-'));
+// 取り込みのときの「いま」は束の日付の直後に固定する。実時刻だと束の日付から30日たった日に、取り込んだ束が消えて落ちる
+const PULL_NOW = Date.parse('2026-11-17T00:00:00Z');
 try {
   const A = 'aaaaaaaa-0000-4000-8000-000000000001';
   const B = 'bbbbbbbb-0000-4000-8000-000000000002';
@@ -28,7 +30,7 @@ try {
   const download = async (url) => Buffer.from(`jpeg:${url}`);
 
   // 依頼の束だけを取る
-  const onlyB = await pullImages({ request, download, only: [B], dir });
+  const onlyB = await pullImages({ request, download, only: [B], dir, now: PULL_NOW });
   assert(onlyB.length === 1 && done.join() === B, '指定した束だけを取り込めていません');
   // JST では 16:00Z は翌日 01:00
   assert(onlyB[0].files[0] === path.join(dir, '2026-11-16', `010000-bbbbbbbb-01.jpg`), `置き場の名前が違います: ${onlyB[0].files[0]}`);
@@ -36,10 +38,10 @@ try {
   assert(filesForBatch(B, dir).length === 1, '依頼の束を引けません');
 
   // 残りを取る
-  const rest = await pullImages({ request, download, dir });
+  const rest = await pullImages({ request, download, dir, now: PULL_NOW });
   assert(rest.length === 1 && rest[0].files.length === 2, '残りの束を取り込めていません');
   assert(rest[0].files[0].includes(path.join('2026-11-15', '120405-aaaaaaaa-01.jpg')), 'JST の時刻でファイル名を付けていません');
-  assert((await pullImages({ request, download, dir })).length === 0, '取り込み済みの束をまた取っています');
+  assert((await pullImages({ request, download, dir, now: PULL_NOW })).length === 0, '取り込み済みの束をまた取っています');
   const recent = recentBatches(5, dir);
   assert(recent.length === 2 && recent[0].batchId === B, '直近の束を新しい順に返していません');
   assert(readIndex(dir).batches[B].taskId === 't-1', '束と依頼の対応を記録していません');

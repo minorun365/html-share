@@ -27,16 +27,16 @@ export async function readAll(client, tableName) {
 }
 
 /** 表の中身から、置くファイル（キー → 本文）を作る。now は Date */
-export function renderViews(items, now, prefix = '') {
+export function renderViews(items, now, prefix = '', { compact = false } = {}) {
   const { index, shelfItems } = indexFromItems(items);
   const today = new Date(now.getTime() + 9 * 3600e3).toISOString().slice(0, 10);
-  const views = viewsFromIndex(index, { shelfItems, today, generatedAt: now.toISOString(), manifestViews });
+  const views = viewsFromIndex(index, { shelfItems, today, generatedAt: now.toISOString(), manifestViews: (m) => manifestViews(m, { compact }) });
   return Object.fromEntries(Object.entries(views).map(([key, body]) => [`${prefix}${key}`, body]));
 }
 
 export async function handler() {
   const items = await readAll(db, process.env.PAGE_INDEX_TABLE_NAME);
-  const files = renderViews(items, new Date(), process.env.VIEW_PREFIX ?? '');
+  const files = renderViews(items, new Date(), process.env.VIEW_PREFIX ?? '', { compact: process.env.COMPACT_LIST === '1' });
   await Promise.all(Object.entries(files).map(([Key, Body]) => s3.send(new PutObjectCommand({
     Bucket: process.env.SITE_BUCKET_NAME, Key, Body, ContentType: 'application/json',
   }))));

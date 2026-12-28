@@ -14,7 +14,7 @@ import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, GetCommand } from '@aws-sdk/lib-dynamodb';
-import { lastOpenedFromHits } from './retention.mjs';
+import { lastOpenedFromHits, signedFromLog } from './retention.mjs';
 import { awsProfile, awsRegion, INSTANCE_DIR, instanceConfig, stackOutputs } from './instance.mjs';
 
 const ROOT = INSTANCE_DIR;
@@ -38,6 +38,8 @@ execFileSync('aws', ['s3', 'sync', `s3://${LOG_BUCKET}/cf/`, CACHE, '--profile',
 
 const pageHits = [];
 const shareHits = {};
+// 画面から発行した期限付きURLの、ページごとのいちばん遅い期限（UNIX 秒）
+const signedUntil = {};
 const since = Date.now() - SHARE_WINDOW_DAYS * 86400e3;
 let files = 0;
 let logsSince = null;
@@ -58,6 +60,11 @@ for (const name of readdirSync(CACHE)) {
     if (status !== '200' && status !== '304') continue;
     const at = `${f[0]}T${f[1]}Z`;
     const uri = f[7] ?? '';
+    const signed = signedFromLog(uri, f[11], status);
+    if (signed) {
+      signedUntil[signed.slug] = Math.max(signedUntil[signed.slug] ?? 0, signed.expires);
+      continue;
+    }
     const referer = f[9] ?? '';
     // Service Worker の先読み（sw.js 起点）は本人が開いたことにしない
     if (referer.includes('sw.js')) continue;
@@ -88,6 +95,7 @@ const state = {
   logsSince,
   lastOpened,
   shareHits,
+  signedUntil,
   starredSources: prefs.starredSources ?? [],
   shelfAdded: prefs.shelfAdded ?? [],
 };

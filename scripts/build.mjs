@@ -17,6 +17,7 @@
 // そのまま解決させるため。HTML には noindex の meta を差し込むだけで、
 // 元ファイルには一切触らない。生成時に noindex・モバイル上端制御だけを補う。
 
+import { jpegSize } from './jpeg-size.mjs';
 import { staleGeneratedReason } from './stale-generated.mjs';
 import { liveExtensionEntries } from './share-extension.mjs';
 import { execFileSync } from 'node:child_process';
@@ -41,7 +42,7 @@ import { futureDateCandidates, jstToday, parseDues, shortDate } from './stream-d
 import { themeOf } from './stream-theme.mjs';
 import { briefIssues, coinedTermErrors } from './check-brief-style.mjs';
 import { SHARE_ORIGIN } from './share-origin.mjs';
-import { contentRoots, ENGINE_DIR, iconsDir, INSTANCE_DIR, instanceConfig, internalSharing, otherSiteRepo, repoBase, siteTheme, themeFile } from './instance.mjs';
+import { contentRoots, ENGINE_DIR, iconsDir, INSTANCE_DIR, instanceConfig, instantShell, internalSharing, otherSiteRepo, repoBase, shellFile, siteTheme, themeFile } from './instance.mjs';
 import { dateOption, decideShare, keepReason, logsCoverRecent, RECENT_DAYS, RETAIN_DAYS, stateIsFresh } from './retention.mjs';
 import { writeManifestViews } from './manifest-views.mjs';
 import { applyStreamNames, buildManifest, CHIP_MAX_WIDTH, chipWidth } from './manifest-build.mjs';
@@ -51,6 +52,7 @@ import { linkPageStyle, STYLE_URL } from './link-page-style.mjs';
 import { briefCss } from './new-brief.mjs';
 import { oldVersions } from './refresh-brief-css.mjs';
 import { injectStageBanner } from './page-stage.mjs';
+import { markTitle } from './title-mark.mjs';
 
 // コード側の資産（shell/・assets/）はエンジン、台帳・生成物・状態ファイルはインスタンス（scripts/instance.mjs）
 const ENGINE = ENGINE_DIR;
@@ -77,6 +79,8 @@ const ICONS_DIR = iconsDir();
  */
 const LINK_STYLE = instanceConfig().linkPageStyle;
 const PAGE_STYLE = LINK_STYLE ? { current: briefCss(), olds: oldVersions() } : null;
+/** /brief.css として配る中身。いまの版なので、既定スタイルシートを直すと全ページの見た目が変わる */
+const LINKED_STYLE = LINK_STYLE ? PAGE_STYLE.current : null;
 
 /** 一緒に配信する拡張子。ソースコードや議事録 md は意図的に含めない */
 const ASSET_EXT = new Set([
@@ -207,7 +211,7 @@ function themeShell(html, name) {
 function readShell(name) {
   const ownerHosts = instanceConfig().ownerHosts;
   if (!ownerHosts.length || ownerHosts.some((h) => h.includes(','))) throw new Error(`本人のホスト一覧が不正です: ${JSON.stringify(ownerHosts)}`);
-  const raw = readFileSync(path.join(ENGINE, 'shell', name), 'utf8')
+  const raw = readFileSync(shellFile(name), 'utf8')
     .replaceAll('__SHARE_ORIGIN__', SHARE_ORIGIN)
     .replaceAll('__OWNER_HOSTS__', ownerHosts.join(','))
     .replaceAll('__ADMIN_ORIGIN__', instanceConfig().adminOrigin)
@@ -221,6 +225,12 @@ function readShell(name) {
   }
   if (text.includes('__OWNER_HOSTS__')) throw new Error(`shell/${name} の __OWNER_HOSTS__ を置換できませんでした`);
   if (text.includes('__SHARE_ORIGIN__')) throw new Error(`shell/${name} の __SHARE_ORIGIN__ を置換できませんでした`);
+  // アプリ管理を出しているインスタンスだけ、一覧の「⋯」に項目を見せる（stable の画面には項目が無い）
+  if (name === 'index.html' && instanceConfig().appsDashboard) {
+    const hiddenItem = 'id="apps" type="button" aria-label="アプリ管理" title="アプリ管理" hidden>';
+    if (!text.includes(hiddenItem)) throw new Error('shell/index.html にアプリ管理の項目（id="apps"）がありません');
+    text = text.replace(hiddenItem, 'id="apps" type="button" aria-label="アプリ管理" title="アプリ管理">');
+  }
   // 試し版（/next/）を出しているインスタンスだけ、一覧のヘッダーに入口を見せる
   if (name === 'index.html' && instanceConfig().nextDoor) {
     const hiddenLink = 'id="next-link" href="/next/" hidden>';
@@ -478,12 +488,11 @@ const OG_ORIGIN = SHARE_ORIGIN;
  */
 const OG_CARD_IMAGE = 'card.jpg';
 /**
- * 版下の実寸（build-og-cards.mjs の CARD_SIZE と同じ値にする）。
- *
- * 正方形なのは、各媒体でいちばん小さくコンパクトに表示させるため。
- * 横長（1200x630）を渡すと X は summary_large_image の大きなカードを出す。
+ * タグに書く寸法は画像そのものから読む。
+ * 正方形なのは、X と PC の Slack で小さいカードに収めるため。LINE にだけは関所（functions の ogImage）が
+ * 横長の og/card-line.jpg を返す。LINE は寸法のタグを読まないので、タグは正方形の値でよい。
  */
-const OG_IMAGE_SIZE = { width: 600, height: 600 };
+const ogImageSize = () => jpegSize(readFileSync(ogCardSource('og-card.jpg')));
 
 /**
  * og:image のURLへ付ける、中身から作った8桁。
@@ -515,11 +524,12 @@ const ROBOTS_TXT = [
 ].join('\n');
 
 const ogVersionCache = new Map();
-function ogVersion(file) {
+function ogVersion(...files) {
+  const file = files.join('\n');
   if (ogVersionCache.has(file)) return ogVersionCache.get(file);
   let version = '';
   try {
-    version = createHash('sha256').update(readFileSync(file)).digest('hex').slice(0, 8);
+    version = files.reduce((hash, f) => hash.update(readFileSync(f)), createHash('sha256')).digest('hex').slice(0, 8);
   } catch {
     version = '';
   }
@@ -573,8 +583,9 @@ function injectOgp(html, { title }) {
   const description = extractDescription(html);
   // ハッシュは site/ ではなく原本（assets/）から取る。site/og/ へのコピーは
   // ページの書き出しより後に走るので、site/ を見ると初回ビルドだけ ?v= が落ちる。
-  const version = ogVersion(ogCardSource('og-card.jpg'));
+  const version = ogVersion(ogCardSource('og-card.jpg'), ogCardSource('og-card-line.jpg'));
   const imageUrl = `${OG_ORIGIN}/og/${OG_CARD_IMAGE}${version ? `?v=${version}` : ''}`;
+  const size = ogImageSize();
   const tags = [
     '<meta property="og:type" content="article">',
     `<meta property="og:site_name" content="${attrEscape(OG_SITE_NAME)}">`,
@@ -582,10 +593,9 @@ function injectOgp(html, { title }) {
     description ? `<meta property="og:description" content="${attrEscape(description)}">` : '',
     `<meta property="og:image" content="${attrEscape(imageUrl)}">`,
     // 幅・高さ・型を添えると、画像を取りに行く前にカードの枠を確定できる。
-    // 正方形であることがここで先に伝わるので、コンパクトなカードが選ばれやすい。
     '<meta property="og:image:type" content="image/jpeg">',
-    `<meta property="og:image:width" content="${OG_IMAGE_SIZE.width}">`,
-    `<meta property="og:image:height" content="${OG_IMAGE_SIZE.height}">`,
+    `<meta property="og:image:width" content="${size.width}">`,
+    `<meta property="og:image:height" content="${size.height}">`,
     `<meta property="og:image:alt" content="${attrEscape(OG_SITE_NAME)}">`,
     // summary（小さいカード）。large_image にすると横長の大きなカードになる。
     // X は og:* へフォールバックする仕様だが、実測では twitter:* を明示したほうが安定する。
@@ -674,12 +684,6 @@ if (/<\/(script|body)/i.test(FIG_ZOOM_JS)) throw new Error('shell/fig-zoom.js �
 // ローカルの置き場の「フォルダ名をコピー」ボタンの処理。data-copy のあるページにだけ埋め込む（shell/copy-name.js の冒頭）
 const COPY_NAME_JS = readFileSync(path.join(ENGINE, 'shell', 'copy-name.js'), 'utf8').trim();
 if (/<\/(script|body)/i.test(COPY_NAME_JS)) throw new Error('shell/copy-name.js に script・body の閉じタグを書くと埋め込みが壊れます');
-// 期限付き共有URLで開いたときの「いつまで見られるか」の1行。共有URLのときだけ動く（shell/share-expiry.js の冒頭）。
-// ページへ埋め込まず、全ページが固定URLで読む /mobile-status.js の末尾へつないで配る。
-// 索引が正本のインスタンスはページを1枚ずつ載せるので、埋め込みでは配った後のページへ届かないため
-const SHARE_EXPIRY_JS = readFileSync(path.join(ENGINE, 'shell', 'share-expiry.js'), 'utf8').trim();
-if (/<\/(script|body)/i.test(SHARE_EXPIRY_JS)) throw new Error('shell/share-expiry.js に script・body の閉じタグを書くと埋め込みが壊れます');
-
 /** すべての配信経路にSafari上端制御と、スマホ用の表・カレンダーの畳み込みを追加する。
  *
  *  表とカレンダーを本人ページ限定（injectMobilePageShell）にしないのは、共有相手も
@@ -753,6 +757,9 @@ function readShelfItems() {
   const raw = parseYaml(readFileSync(file, 'utf8')) ?? {};
   return Array.isArray(raw.items) ? raw.items : [];
 }
+
+/** 共有URLの署名を管理面の /sign に任せるか（画面へ署名鍵を配らない） */
+const SERVER_SIGN = Boolean(instanceConfig().contentDomainName) && instanceConfig().shellVersion === 'next';
 
 // ── ここから本処理 ───────────────────────────────────────────────────
 const shareSalt = ensureSecret('.share-salt');
@@ -1002,7 +1009,8 @@ for (const entry of entries) {
     revoke: options.revoke === true,
     // 期限切れの共有URLを配ったURLのまま延ばす（scripts/share-extension.mjs。関所が ex:<範囲>:<元の期限>:<slug> を引く）
     extend: typeof options.extend === 'string' ? options.extend : null,
-    title: options.title ?? extractTitle(html, base),
+    // スライド・ゲラ・しおり・下書きは一覧で見分けられるよう題の頭に印の絵文字を付ける（scripts/title-mark.mjs）
+    title: markTitle(options.title ?? extractTitle(html, base), relPath, rawHtml),
     // 題を台帳（または meta・引数）で指定したページ。載せ直すときに <title> へ戻さないための印
     titleSet: options.title != null,
     repository: repositoryOf(relPath),
@@ -1174,6 +1182,7 @@ const retentionNotes = [];
       starred: new Set(state.starredSources ?? []),
       shelfStreams,
       lastOpened: state.lastOpened ?? {},
+      signedUntil: state.signedUntil ?? {},
     };
     for (const item of resolved) item.archived = keepReason(item, ctx) === null;
   }
@@ -1266,7 +1275,7 @@ const meManifest = buildManifest({ ...manifestInput, account: 'me', generatedAt:
 writeOutput(path.join(SITE, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 writeOutput(path.join(SITE, 'me', 'manifest.json'), `${JSON.stringify(meManifest, null, 2)}\n`);
 // 画面が読む一覧（保管庫を抜いた list.json と、保管庫だけの archive.json）。manifest.json は台帳として残す
-writeManifestViews(SITE, writeOutput);
+writeManifestViews(SITE, writeOutput, { compact: instanceConfig().shellVersion === 'next' });
 // 索引の項目（台帳をやめたあとの正本の形）。site/ の外に置く（配信しない）。scripts/test-index-parity.mjs が、
 // この項目だけから一覧を作り直して上の manifest.json と一致するかを確かめる
 {
@@ -1286,11 +1295,11 @@ writeManifestViews(SITE, writeOutput);
   if (!existsSync(ownersFile) || readFileSync(ownersFile, 'utf8') !== next) writeFileSync(ownersFile, next);
 }
 }
-// 本人認証済みのダッシュボードだけが取得できる署名鍵。
-// 一覧とは分けておくことで、画面だけを更新するときに既存 manifest を触らずに済む。
+// 画面が共有URLに署名するための鍵。閲覧面を分けて新しい画面を使うインスタンスは、署名を管理面の /sign に頼むので
+// 鍵を配らない（前に配ったファイルを空の内容で上書きする）。それ以外は今までどおり、ログイン済みの画面だけが読む。
 writeSecretOutput(
   path.join(SITE, 'share-config.json'),
-  `${JSON.stringify({ shareSigningKey: signingKey }, null, 2)}\n`,
+  `${JSON.stringify(SERVER_SIGN ? {} : { shareSigningKey: signingKey }, null, 2)}\n`,
 );
 writeOutput(path.join(SITE, 'index.html'), readShell('index.html'));
 // 個人アドレスの一覧の入口。画面は仕事と同じ1枚で、<html data-account="me"> の印で表示設定の保存先が変わる。
@@ -1309,6 +1318,12 @@ mkdirSync(path.join(SITE, 'review'), { recursive: true });
 writeOutput(path.join(SITE, 'review', 'index.html'), readShell('review.html'));
 mkdirSync(path.join(SITE, 'memo'), { recursive: true });
 writeOutput(path.join(SITE, 'memo', 'index.html'), readShell('memo.html'));
+if (instanceConfig().appsDashboard) {
+  writeOutput(path.join(SITE, 'apps', 'index.html'), readShell('apps.html'));
+  // アプリの画面の画像とアイコン（どれも公開済みの画面から作った物。本人限定のページの題が写る画像は置かない）
+  const assets = path.join(INSTANCE_DIR, 'apps-assets');
+  if (existsSync(assets)) copyTreeOutput(assets, path.join(SITE, 'apps', 'assets'));
+}
 // 新しい玄関（試し版）。instance.json の nextDoor が true のときだけ /next/ に出す。
 // ルーチンとセッションの状況は Mac が5分おきに書く .next-status.json（インスタンス直下）を写す。
 // ここで写さないと、掃除（pruneStale）と --delete の同期が S3 の status.json を次の書き出しまで消す
@@ -1339,16 +1354,19 @@ for (const name of ['apple-touch-icon.png', 'apple-touch-icon-precomposed.png'])
 }
 copyOutput(path.join(ENGINE, 'shell', 'page-list.js'), path.join(SITE, 'page-list.js'));
 // 既定スタイルシート。参照へ置き換えるインスタンスだけ、ルート直下に1本置く（関所は認証なしで通す）
-if (LINK_STYLE) writeOutput(path.join(SITE, STYLE_URL.slice(1)), PAGE_STYLE.current);
+if (LINK_STYLE) writeOutput(path.join(SITE, STYLE_URL.slice(1)), LINKED_STYLE);
 writeOutput(path.join(SITE, 'mobile-page-shell.js'), readShell('mobile-page-shell.js'));
 // リンクプレビューのカード画像。site/ は .gitignore なので、原本は assets/ 側が正本。
 // ここでコピーしておかないと、クリーンビルドや別のMacで画像だけ消える。
 // 焼き直しは npm run build:og（版下は assets/og-card*.html）。
 copyOutput(ogCardSource('og-card.jpg'), path.join(SITE, 'og', 'card.jpg'));
 copyOutput(ogCardSource('og-card-internal.jpg'), path.join(SITE, 'og', 'internal.jpg'));
+// LINE にだけ返す横長の版（関所が /og/card.jpg を読み替える）
+copyOutput(ogCardSource('og-card-line.jpg'), path.join(SITE, 'og', 'card-line.jpg'));
+copyOutput(ogCardSource('og-card-internal-line.jpg'), path.join(SITE, 'og', 'internal-line.jpg'));
 writeOutput(path.join(SITE, 'robots.txt'), ROBOTS_TXT);
 writeOutput(path.join(SITE, 'mobile-status.js'),
-  `${readFileSync(path.join(ENGINE, 'shell', 'mobile-status.js'), 'utf8').trimEnd()}\n\n${SHARE_EXPIRY_JS}\n`);
+  `${readFileSync(path.join(ENGINE, 'shell', 'mobile-status.js'), 'utf8').trimEnd()}\n`);
 copyOutput(path.join(ENGINE, 'shell', 'mobile-tables.js'), path.join(SITE, 'mobile-tables.js'));
 copyOutput(path.join(ENGINE, 'shell', 'mobile-calendar.js'), path.join(SITE, 'mobile-calendar.js'));
 copyOutput(path.join(ENGINE, 'shell', 'pull-to-refresh.js'), path.join(SITE, 'pull-to-refresh.js'));
@@ -1360,7 +1378,8 @@ copyOutput(path.join(ENGINE, 'shell', 'pull-to-refresh.js'), path.join(SITE, 'pu
 // 同じファイルを2回書かない（複製してから差し込むと、中身が毎回入れ替わって更新時刻が進み、publish のたびに送り直す）
 /** sw.js の本文。参照へ置き換えるインスタンスだけ、オフラインでも読めるよう既定スタイルシートを保存対象へ足す */
 function swSource() {
-  const source = readFileSync(path.join(ENGINE, 'shell', 'sw.js'), 'utf8');
+  const source = readFileSync(shellFile('sw.js'), 'utf8')
+    .replace('__INSTANT_SHELL__', instantShell() ? 'on' : '');
   if (!LINK_STYLE) return source;
   const tail = "'/pull-to-refresh.js',\n];";
   if (!source.includes(tail)) throw new Error('shell/sw.js の SHELL_URLS の末尾が変わっています（既定スタイルシートを足す処理を直してください）');
@@ -1376,15 +1395,14 @@ if (instanceConfig().contentDomainName) {
   if (!offlineHtml.includes(topLink)) throw new Error('shell/offline.html に「トップへ」のリンクがありません（向け先を替える処理を直してください）');
   writeOutput(path.join(SITE, 'offline.html'), offlineHtml.replace(topLink, `<a href="${instanceConfig().adminOrigin}/">トップへ</a>`));
 } else {
-  if (LINK_STYLE) writeOutput(path.join(SITE, 'sw.js'), swSource());
-  else copyOutput(path.join(ENGINE, 'shell', 'sw.js'), path.join(SITE, 'sw.js'));
+  writeOutput(path.join(SITE, 'sw.js'), swSource());
   writeOutput(path.join(SITE, 'offline.html'), readShell('offline.html'));
 }
 
 // PWA マニフェスト。ページ一覧の manifest.json とは役割が別なので .webmanifest に分けている。
-// start_url にトークンを載せるのは、ホーム画面から起動した PWA がブラウザ本体とは
-// 別の Cookie 領域を持つことがあり、素の "/" だと 403 になって詰むため。
-const ownerToken = ensureSecret('.token');
+// 新しい画面のインスタンスは start_url にトークンを載せない。関所はトークンを見ておらず（ログインは Cookie だけ）、
+// URL に残す意味が無いため。今までの画面のインスタンスは、入れてあるアプリの識別が変わらないよう前の形のまま。
+const startUrl = instanceConfig().shellVersion === 'next' ? '/index.html' : `/index.html?k=${ensureSecret('.token')}`;
 writeSecretOutput(
   path.join(SITE, 'app.webmanifest'),
   `${JSON.stringify(
@@ -1392,7 +1410,7 @@ writeSecretOutput(
       name: 'HTML共有くん',
       short_name: 'HTML共有くん',
       lang: 'ja',
-      start_url: `/index.html?k=${ownerToken}`,
+      start_url: startUrl,
       scope: '/',
       display: 'standalone',
       background_color: THEME_TOP,

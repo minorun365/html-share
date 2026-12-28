@@ -34,6 +34,25 @@ export function addDays(day, days) {
   return new Date(Date.parse(day) + days * DAY_MS).toISOString().slice(0, 10);
 }
 
+/** 期限付きURLの期限（UNIX 秒）の日まで配信を続ける keep。今の keep のほうが先ならそのまま返す */
+export function keepUntilExpiry(keep, expires) {
+  const day = new Date(expires * 1000 + 9 * 3600e3).toISOString().slice(0, 10); // JST の日付
+  return keep && keep >= day ? keep : day;
+}
+
+/**
+ * 画面の「共有URLを発行」は管理面の /sign へ期限とスラッグを渡す。そのアクセスログ1行から、ページと期限を読む。
+ * 画面から発行した URL は索引に残らないので、期限の日まで配信を続けるかをこの記録で判定する
+ * @returns {{ slug: string, expires: number }|null}
+ */
+export function signedFromLog(uri, query, status) {
+  if (uri !== '/sign' || status !== '200') return null;
+  const q = new URLSearchParams(query ?? '');
+  const expires = Number(q.get('e'));
+  const slug = q.get('s') ?? '';
+  return /^[a-z0-9-]+$/.test(slug) && Number.isInteger(expires) && expires > 0 ? { slug, expires } : null;
+}
+
 /**
  * 共有の扱いを決める。
  * @returns {{ shareMode: string|null, problem?: string, expired?: boolean, reviewDue?: boolean }}
@@ -103,7 +122,7 @@ export function stateIsFresh(state, now = Date.now()) {
  * @returns {string|null} 続ける理由（null なら保管庫へ）
  */
 export function keepReason(item, ctx) {
-  const { today, now = Date.now(), starred, shelfStreams, lastOpened } = ctx;
+  const { today, now = Date.now(), starred, shelfStreams, lastOpened, signedUntil = {} } = ctx;
   const ageDays = (now - Date.parse(item.date)) / DAY_MS;
   if (ageDays <= RETAIN_DAYS) return 'fresh';
   if (item.keep && item.keep >= today) return 'keep';
@@ -111,6 +130,7 @@ export function keepReason(item, ctx) {
   // 期限切れのURLを延ばしている間は、その URL で本文が開けるよう配信を続ける（pages.yaml の extend:）
   const nowSec = Math.floor(now / 1000);
   if (parseExtend(item.extend).some((e) => e.until > nowSec)) return 'extended';
+  if ((signedUntil[item.slug] ?? 0) > nowSec) return 'signed';
   if (starred.has(item.relPath) || starred.has(`@stream:${item.stream}`)) return 'star';
   if (shelfStreams.has(item.stream)) return 'shelf';
   const opened = Date.parse(lastOpened[item.slug] ?? '');

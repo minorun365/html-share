@@ -352,7 +352,7 @@ a.row:hover{background:#fbfcfe}
   // ── つくったもの ──
   function renderMade() {
     const body = $('made-body'); body.textContent = '';
-    if (state.errors.manifest) { body.append(el('div', 'warn', `ページの台帳を読めませんでした：${state.errors.manifest}`)); return; }
+    if (state.errors.manifest) { body.append(el('div', 'warn', `ページの一覧を読めませんでした：${state.errors.manifest}`)); return; }
     const m = state.manifest; if (!m) return;
     const q = $('q').value.trim().toLowerCase(); const stream = $('stream').value;
     let pages = m.pages ?? [];

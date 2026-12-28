@@ -16,7 +16,7 @@ assert.match(indexHtml, /head\.append\(count, shelfPinButton\(stream\), streamSt
 // スターは一覧の先頭の段に固定する（2026-09-26 にチップから戻した）
 assert.match(indexHtml, /if \(isStreamStarred\(stream\)\)[\s\S]{0,160}pinnedStreams\.push\(stream\)/, 'カード丸ごとスター領域へ移す');
 assert.doesNotMatch(indexHtml, /chip\('★ スター'/, 'スターをチップ列に置かない');
-assert.match(indexHtml, /starredSources: starsLoaded \? \[\.\.\.new Set\(\[\.\.\.starred, \.\.\.foreignStarred\]\)\]/, 'カードスターを本人設定へ保存する（もう一方の一覧のスターも一緒に送る）');
+assert.match(indexHtml, /const sent = starsLoaded \? \{\s+starredSources: \[\.\.\.new Set\(\[\.\.\.starred, \.\.\.foreignStarred\]\)\]/, 'カードスターを本人設定へ保存する（もう一方の一覧のスターも一緒に送る）');
 assert.match(mobileShell, /const STREAM_STAR_PREFIX = '@stream:'/, '個別ページ側もカードスターを識別する');
 assert.match(mobileShell, /starredSources = starredSources\.filter\(isValidStarValue\)/, '個別ページから保存してもカードスターを残す');
 

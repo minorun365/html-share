@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 // 画面の部品（一覧の index.html・JS・アイコン・オフライン用のファイルなど）だけを作って S3 へ送る。
 //
-//   node scripts/engine.mjs shell-put.mjs [--dry-run] [--if-changed]
+//   node scripts/engine.mjs shell-put.mjs [--dry-run] [--if-changed] [--style-only]
 //
 // --if-changed … 作った部品の中身とヘッダーが、前回送ったとき（インスタンスの .shell-put-stamp）と同じなら送らない。
 // npm run publish は毎回これで打つ（ページだけ直した publish で、部品を毎回 S3 へ送り直さない）。
+//
+// --style-only … ページの既定スタイルシート（/brief.css）だけを送る。画面の部品は送らず、.shell-put-stamp も書かない。
+// 定期実行で page-style の更新だけを反映したいときに使う。
 //
 // 索引が正本のインスタンスでは、ページは1ページずつ載せる（page-put.mjs）ので、エンジンの画面を直したときだけこれを打つ。
 // ページのフォルダと一覧（manifest.json）には触らない。S3 から何も消さない。
@@ -62,6 +65,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(im
   if (files.some((f) => /^(me\/)?pages\//.test(f) || /(^|\/)(manifest|list|archive)\.json$/.test(f))) {
     throw new Error('画面の部品にページか一覧が混ざっています（送りません）');
   }
+  const styleOnly = process.argv.includes('--style-only');
+  if (styleOnly) files = files.filter((f) => f === 'brief.css');
   if (dryRun) {
     console.log(JSON.stringify(groupFiles(files), null, 2));
     process.exit(0);
@@ -71,7 +76,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(im
   const groups = groupFiles(files);
   const stampFile = path.join(INSTANCE_DIR, '.shell-put-stamp');
   const stamp = shellStamp(groups, (f) => readFileSync(path.join(INSTANCE_DIR, 'site', f)), bucket);
-  if (process.argv.includes('--if-changed') && existsSync(stampFile) && readFileSync(stampFile, 'utf8').trim() === stamp) {
+  if (!styleOnly && process.argv.includes('--if-changed') && existsSync(stampFile) && readFileSync(stampFile, 'utf8').trim() === stamp) {
     console.log(`🖼  画面の部品は前回送った物と同じです（${files.length} ファイル、送りません）`);
     process.exit(0);
   }
@@ -80,6 +85,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(im
       ...group.files.flatMap((f) => ['--include', f]), ...group.headers,
       '--only-show-errors', '--profile', awsProfile(), '--region', awsRegion()], { cwd: INSTANCE_DIR, stdio: ['ignore', 'inherit', 'inherit'] });
   }
-  writeFileSync(stampFile, `${stamp}\n`);
-  console.log(`🖼  画面の部品 ${files.length} ファイルを送りました`);
+  if (!styleOnly) writeFileSync(stampFile, `${stamp}\n`);
+  console.log(styleOnly ? `🎨 ページの既定スタイルシートを送りました（${files.length} ファイル）` : `🖼  画面の部品 ${files.length} ファイルを送りました`);
 }

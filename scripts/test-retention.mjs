@@ -1,6 +1,6 @@
 // retention.mjs（保持期限と共有の期限）の判定を固定する
 import assert from 'node:assert/strict';
-import { addDays, dateOption, decideShare, keepReason, lastOpenedFromHits, logsCoverRecent, stateIsFresh } from './retention.mjs';
+import { addDays, dateOption, decideShare, keepReason, keepUntilExpiry, lastOpenedFromHits, logsCoverRecent, signedFromLog, stateIsFresh } from './retention.mjs';
 
 const today = '2026-10-29';
 const now = Date.parse('2026-10-29T12:00:00+09:00');
@@ -47,6 +47,18 @@ const sec = Math.floor(now / 1000);
 assert.equal(keepReason({ ...old, extend: `i/1790000000/${sec + 86400}` }, ctx), 'extended');
 assert.equal(keepReason({ ...old, extend: `i/1790000000/${sec - 60}` }, ctx), null);
 assert.equal(keepReason(old, ctx), null);
+// 期限付きURLを発行したら、期限の日（JST）まで配信を続ける。今の keep のほうが先なら縮めない
+const expiry = Date.parse('2027-01-23T15:07:00Z') / 1000;
+assert.equal(keepUntilExpiry(undefined, expiry), '2027-01-24');
+assert.equal(keepUntilExpiry('2026-12-31', expiry), '2027-01-24');
+assert.equal(keepUntilExpiry('2027-03-01', expiry), '2027-03-01');
+// 画面から発行した期限付きURLは /sign のログから期限を読み、過ぎるまで配信を続ける
+assert.deepEqual(signedFromLog('/sign', 'm=p&e=1800000000&s=demo-page', '200'), { slug: 'demo-page', expires: 1800000000 });
+assert.equal(signedFromLog('/sign', 'm=p&e=1800000000&s=demo-page', '401'), null);
+assert.equal(signedFromLog('/sign', 'm=p&e=abc&s=demo-page', '200'), null);
+assert.equal(signedFromLog('/pages/demo/', 'e=1800000000&s=demo-page', '200'), null);
+assert.equal(keepReason({ ...old, slug: 'demo-page' }, { ...ctx, signedUntil: { 'demo-page': sec + 60 } }), 'signed');
+assert.equal(keepReason({ ...old, slug: 'demo-page' }, { ...ctx, signedUntil: { 'demo-page': sec - 60 } }), null);
 console.log('✅ test-retention: 保持期限と共有の期限の判定 OK');
 
 // ログの長さ：直近14日を判定できるまでは保管庫へ移さない

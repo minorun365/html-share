@@ -32,7 +32,7 @@ assert(
   shellSource.indexOf("serviceWorker.register('/sw.js'") < shellSource.indexOf('window.self !== window.top'),
   '個別ページの登録は iframe 判定の早期 return より前に置く',
 );
-assert.match(buildSource, /'sw\.js'\), path\.join\(SITE, 'sw\.js'\)/, 'sw.js を配信対象へ含める');
+assert.match(buildSource, /writeOutput\(path\.join\(SITE, 'sw\.js'\), swSource\(\)\);/, 'sw.js を配信対象へ含める');
 // 2026-11-15 からサイトのテーマを差し込むため、コピーではなく readShell 経由で書き出す
 assert.match(buildSource, /path\.join\(SITE, 'offline\.html'\), readShell\('offline\.html'\)/, 'offline.html を配信対象へ含める');
 assert.match(syncSource, /NOSTORE_JS=\([^)]*\bsw\.js\b/, 'sw.js は登録URLが固定名なので no-store で毎回貼り直す');

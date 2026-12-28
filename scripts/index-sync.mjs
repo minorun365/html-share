@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
-import { INSTANCE_DIR } from './instance.mjs';
+import { INSTANCE_DIR, instanceConfig } from './instance.mjs';
 import { viewsFromIndex } from './index-items.mjs';
 import { indexFromItems, itemsFromIndex, pageKey, plain, SHELF_KEY, sourceKey } from './index-store.mjs';
 import { manifestViews } from './manifest-views.mjs';
@@ -56,7 +56,7 @@ if (mode === '--import') {
   for (const dir of ['', 'me/']) {
     const expected = JSON.parse(readFileSync(path.join(INSTANCE_DIR, 'site', `${dir}manifest.json`), 'utf8'));
     const today = new Date(new Date(expected.generatedAt).getTime() + 9 * 3600e3).toISOString().slice(0, 10);
-    const views = viewsFromIndex(index, { shelfItems, today, generatedAt: expected.generatedAt, manifestViews });
+    const views = viewsFromIndex(index, { shelfItems, today, generatedAt: expected.generatedAt, manifestViews: (m) => manifestViews(m, { compact: instanceConfig().shellVersion === 'next' }) });
     for (const name of ['manifest.json', 'list.json', 'archive.json']) {
       assert.deepEqual(JSON.parse(views[`${dir}${name}`]), JSON.parse(readFileSync(path.join(INSTANCE_DIR, 'site', `${dir}${name}`), 'utf8')), `${dir}${name} が一致しません`);
     }

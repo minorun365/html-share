@@ -2,9 +2,9 @@
  * pages.yaml の全エントリについて、トップの見出し（テーマ）が日本語ラベルを
  * 持っているかを検査する。
  *
- * build.mjs は `streamLabels[stream] ?? stream` でフォールバックするため、
- * 登録漏れは落ちずに「garden-plan」「recipe-notes」のようなキー文字列が一覧へ並ぶ。
- * 見た目が壊れないので気づけない。
+ * 見出しが無いテーマは、build.mjs がそのテーマで一番古いページの題名を仮の見出しにするので、
+ * 一覧は崩れない。ページが足されるたびにテスト全体が止まらないよう、件数とキーを知らせるだけにする。
+ * 書いてある見出しが英字だけのときは、仮の見出しに置き換わらずそのまま一覧へ出るので失敗にする。
  */
 import { readFileSync } from 'node:fs';
 import { parse as parseYaml } from 'yaml';
@@ -32,10 +32,8 @@ const unlabeled = [...counts.entries()]
   .filter(([key]) => !Object.hasOwn(labels, key))
   .sort((a, b) => b[1] - a[1]);
 if (unlabeled.length > 0) {
-  failures.push(
-    `streams: に見出しが無いテーマ ${unlabeled.length} 件（キーがそのまま一覧へ出ます）\n` +
-      unlabeled.map(([k, n]) => `      ${String(n).padStart(3)}件  ${k}`).join('\n'),
-  );
+  console.log(`ℹ️  streams: に見出しが無いテーマ ${unlabeled.length} 件（一番古いページの題名を仮の見出しにしています）: ` +
+    unlabeled.map(([k, n]) => `${k}（${n}ページ）`).join(' / '));
 }
 
 // ラベルが英数字だけ＝日本語になっていない見出し。イベント名・製品名・社名の実名は許す。
@@ -60,11 +58,26 @@ if (orphans.length > 0) {
   console.log(`ℹ️  掲載0件の見出し ${orphans.length} 件: ${orphans.join(' / ')}`);
 }
 
+// 見出しの「｜」より前が同じテーマ＝同じ案件を作業の種類で割った疑い。落とさずに知らせる
+// （1案件1テーマが既定。相手・依頼が別なら分けてよいので、判断はページを足すセッションに任せる）
+const byHead = new Map();
+for (const [key, label] of Object.entries(labels)) {
+  const head = String(label).split('｜')[0];
+  if (!String(label).includes('｜') || !counts.has(key)) continue;
+  byHead.set(head, [...(byHead.get(head) ?? []), key]);
+}
+const split = [...byHead.entries()].filter(([, keys]) => keys.length > 1);
+if (split.length > 0) {
+  console.log(`ℹ️  見出しの頭が同じテーマ ${split.length} 組（同じ案件なら1テーマへまとめる）: ${split.map(([h, k]) => `${h}＝${k.join('・')}`).join(' / ')}`);
+}
+
 if (failures.length > 0) {
   console.error('❌ テーマ見出しの検査に失敗しました');
   for (const f of failures) console.error(`  - ${f}`);
-  console.error('\n  直し方: pages.yaml の streams: へ日本語の見出しを1行足す。');
+  console.error('\n  直し方: pages.yaml の streams: の見出しを日本語にする。');
   process.exit(1);
 }
 
-console.log(`✅ テーマ見出し ${counts.size} 件すべてに日本語の見出しがあります（${pages.length}ページ）`);
+console.log(unlabeled.length > 0
+  ? `✅ 書いてあるテーマ見出しはすべて日本語です（${counts.size} 件のうち ${unlabeled.length} 件は仮の見出し、${pages.length}ページ）`
+  : `✅ テーマ見出し ${counts.size} 件すべてに日本語の見出しがあります（${pages.length}ページ）`);

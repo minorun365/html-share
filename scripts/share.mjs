@@ -2,7 +2,7 @@
 /**
  * 期限付き共有 URL をコマンドラインで発行する。
  *
- *   npm run share -- <slugまたはタイトルの一部> [--days 7] [--public|--internal]
+ *   npm run share -- <slugまたはタイトルの一部> [--days 30] [--public|--internal]
  *
  * ブラウザを開かずに済ませるためのもの。共有くんの画面右上の `…` →「共有URLを発行」と
  * まったく同じ URL を出す（CloudFront Function は状態を持たず、
@@ -18,12 +18,15 @@ import { join } from 'node:path';
 import { checkOgUrl } from './check-og.mjs';
 import { MISMATCH_MESSAGE, probeShareKey } from './check-share-key.mjs';
 import { SHARE_ORIGIN } from './share-origin.mjs';
-import { INSTANCE_DIR, internalSharing, readSigningKey } from './instance.mjs';
+import { INSTANCE_DIR, instanceConfig, internalSharing, readSigningKey } from './instance.mjs';
+import { pageKey } from './index-store.mjs';
+import { applyState, openStore, writeLocalViews } from './page-put.mjs';
+import { keepUntilExpiry } from './retention.mjs';
 
 const root = INSTANCE_DIR;
 const BASE_URL = SHARE_ORIGIN;
-// 上限は30日（2026-10-29 決定。長く渡すなら期限が来たら発行し直す）
-const ALLOWED_DAYS = [1, 3, 7, 14, 30];
+// 上限は90日（長く渡すなら期限が来たら発行し直す）
+const ALLOWED_DAYS = [1, 3, 7, 14, 30, 90];
 
 function die(message) {
   console.error(`\n❌ ${message}\n`);
@@ -31,7 +34,8 @@ function die(message) {
 }
 
 const args = process.argv.slice(2);
-let days = 7;
+// 渡した相手があとから見直せるよう、既定は30日にする
+let days = 30;
 // 社内IPを持たないインスタンス（個人用）は社内限定を作れないので、既定をIP制限なしにする
 let mode = internalSharing() ? 'i' : 'p';
 const words = [];
@@ -54,7 +58,7 @@ for (let i = 0; i < args.length; i += 1) {
 if (words.length === 0) {
   die(
     '共有したいページを指定してください。\n' +
-      '   例: npm run share -- garden-plan --days 7 --public\n' +
+      '   例: npm run share -- garden-plan --days 30 --public\n' +
       '   slug でも、タイトルの一部（日本語可）でも探せます。',
   );
 }
@@ -132,6 +136,24 @@ const url = `${BASE_URL}/s/${mode}/${expires}/${signature}/${page.slug}/index.ht
 if (process.env.SKIP_SHARE_KEY_CHECK !== '1' && (await probeShareKey(salt)) === 'mismatch') {
   console.error(MISMATCH_MESSAGE);
   process.exit(1);
+}
+
+// 期限付きURLは索引に残らないので、保管庫への整理（index-retention.mjs）からは共有中だと分からない。
+// 期限の日まで keep を延ばし、URL が有効なのにページが配信から外れることを防ぐ
+if (instanceConfig().pageIndex === 'live') {
+  try {
+    const store = await openStore();
+    const entry = await store.get(pageKey(page.slug));
+    if (!entry || entry.removed || entry.archived) throw new Error('配信中のページが索引にありません');
+    const keep = keepUntilExpiry(entry.keep, Number(expires));
+    if (keep !== entry.keep) {
+      await store.put(applyState(entry, { keep }));
+      await writeLocalViews(store);
+    }
+    console.log(`\n🗓️  ページの配信も ${keep} まで続けます`);
+  } catch (error) {
+    die(`ページの配信を期限まで延ばせなかったため、URLを出しません：${error.message}`);
+  }
 }
 
 const expiresAt = new Date(Number(expires) * 1000).toLocaleString('ja-JP', {

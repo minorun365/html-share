@@ -43,7 +43,8 @@ function startWorker(origin) {
   }
   const caches = { 'mybriefs-offline-v1': new FakeCache(), 'mybriefs-offline-me-v1': new FakeCache() };
   const listeners = {};
-  const env = { network: null, log: [], caches, listeners };
+  const env = { network: null, log: [], caches, listeners, skew: 0 };
+  class FakeDate extends Date { static now() { return Date.now() + env.skew; } }
   env.fetch = async (input, init = {}) => {
     const href = typeof input === 'string' ? new URL(input, origin).href : input.url;
     env.log.push({ href, credentials: init.credentials });
@@ -56,7 +57,7 @@ function startWorker(origin) {
     clients: { claim: async () => {} },
   };
   runInNewContext(built, {
-    self, URL, Request: FakeRequest, Response: FakeResponse, setTimeout, console,
+    self, URL, Request: FakeRequest, Response: FakeResponse, setTimeout, console, Date: FakeDate,
     caches: {
       open: async (name) => caches[name],
       keys: async () => Object.keys(caches),
@@ -73,6 +74,14 @@ function startWorker(origin) {
     let settled = 0;
     while (settled < waits.length) { const batch = waits.slice(settled); settled = waits.length; await Promise.all(batch); }
     return { response, handled: responded !== null };
+  };
+  // 画面が落ち着いてから送ってくる合図。閲覧面は10分に1回までなので、時計を進めてから送る
+  env.sync = async ({ later = 11 * 60 * 1000 } = {}) => {
+    env.skew += later;
+    const waits = [];
+    listeners.message({ data: { type: 'offline-sync' }, waitUntil: (p) => waits.push(p) });
+    await Promise.all(waits);
+    return waits.length > 0;
   };
   return env;
 }
@@ -104,8 +113,11 @@ const offline = () => { throw new TypeError('Failed to fetch'); };
     }
     return new FakeResponse('', { status: 404 });
   };
-  // ページの上のバーが読む一覧（?account= つき）が同期の起点になる
+  // 一覧を読んだだけでは同期しない。画面が落ち着いてから送る offline-sync が起点になる
   await sw.dispatch('/list.json?account=work');
+  assert(!sw.caches['mybriefs-offline-v1'].paths().includes('/recent/index.html'), '一覧を読んだ直後（表示と競う時間）には保存を始めない');
+  await sw.sync();
+  assert.equal(await sw.sync({ later: 60 * 1000 }), false, '続けてページを開いても、10分以内は同期し直さない');
   const cache = sw.caches['mybriefs-offline-v1'];
   const paths = cache.paths();
   assert(paths.includes('/recent/index.html') && paths.includes('/starred/index.html'), `スター付きと直近のページを /<ページ>/ の形で保存する: ${paths}`);
@@ -123,7 +135,7 @@ const offline = () => { throw new TypeError('Failed to fetch'); };
     if (u.origin === ADMIN && u.pathname === '/api/preferences') return new FakeResponse(JSON.stringify({ ...preferences, starredSources: [] }), { type: 'cors' });
     return prev(href, init);
   })(sw.network);
-  await sw.dispatch('/list.json?account=work');
+  await sw.sync();
   assert(!cache.paths().includes('/starred/index.html'), 'スターを外したページの写しを捨てる');
   assert(cache.paths().includes('/recent/index.html') && cache.paths().includes('/page-list.js'), '対象のページと画面部品は残す');
 
@@ -134,7 +146,7 @@ const offline = () => { throw new TypeError('Failed to fetch'); };
     if (u.origin === ADMIN) return new FakeResponse('{}', { status: 401, type: 'cors' });
     return prev(href, init);
   })(sw.network);
-  await sw.dispatch('/list.json?account=work');
+  await sw.sync();
   assert.deepEqual(cache.paths(), before, '表示設定を読めないときは写しを捨てない');
 
   // 受け渡し・署名・共有URLは仲介しない
@@ -169,7 +181,7 @@ const offline = () => { throw new TypeError('Failed to fetch'); };
     if (u.pathname === '/api/preferences') return new FakeResponse(JSON.stringify(preferences));
     return new FakeResponse(`body of ${u.pathname}`);
   };
-  await sw.dispatch('/list.json');
+  await sw.sync();
   assert(cache.paths().includes('/index.html') && cache.paths().includes('/memo/index.html'), '管理面は一覧とメモを保存する');
   assert(!cache.paths().includes('/pages/recent/index.html'), '分ける前に保存した写しを、管理面の同期で捨てる');
   assert(!sw.log.some((entry) => new URL(entry.href).pathname.startsWith('/pages/')), '管理面はページを取りに行かない');
@@ -216,7 +228,7 @@ const offline = () => { throw new TypeError('Failed to fetch'); };
   const head = shell.slice(0, shell.indexOf("const script = document.currentScript"));
   assert.match(head, /postMessage\(\{ type: 'offline-sync' \}\)/, 'ページは（枠の中でも）SW の登録のあとに offline-sync を頼む');
   const index = readFileSync(path.join(root, 'shell', 'index.html'), 'utf8');
-  assert.match(index, /warmContentOffline\(\);\n    \}\)/, '一覧が読めたら、見えない枠で閲覧面の同期を起こす');
+  assert.match(index, /setTimeout\(\(\) => \{\n        warmContentOffline\(\);[\s\S]{0,140}\}, 20 \* 1000\);/, '一覧が読めて落ち着いたら、見えない枠で閲覧面の同期を起こす');
   assert.match(index, /warm\.src = `\/pages\/\$\{newest\.slug\}\/`/, '見えない枠は管理面の /pages/ 経由で開く（閲覧用 Cookie を作り直すため）');
   assert.doesNotMatch(index, /function frameUrl\(href\) \{[\s\S]{0,200}navigator\.onLine/, '電波が無いときも枠は閲覧面を開く（管理面の写しは使わない）');
   console.log('✅ 一覧の枠から開いても閲覧面の同期が走り、電波が無いときも閲覧面の写しを使う');

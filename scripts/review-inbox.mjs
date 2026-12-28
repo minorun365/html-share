@@ -415,6 +415,12 @@ async function stop() {
  * 巡回ルーチンが「前に出したカードが片付いたか」を確かめるための入力で、
  * answered（本人のコメント付き）は追加指示なので対象にしない。
  */
+/** このMacの登録の期限（登録から180日）。受け取り係が期限前に知らせるために使う */
+async function device() {
+  const { deviceExpiresAt } = await request('/reviews?status=answered');
+  process.stdout.write(`${JSON.stringify({ ok: true, expiresAt: deviceExpiresAt ?? null })}\n`);
+}
+
 async function list() {
   const sessionId = option('--session');
   if (!sessionId) throw new Error('--session が必要です');
@@ -478,7 +484,8 @@ try {
   else if (command === 'skipped') await skipped();
   else if (command === 'status') await status();
   else if (command === 'images') await images();
-  else throw new Error('使い方: review-inbox.mjs <pair|push|pull|inbox|watch|stop|complete|list|skipped|status|images>');
+  else if (command === 'device') await device();
+  else throw new Error('使い方: review-inbox.mjs <pair|push|pull|inbox|watch|stop|complete|list|skipped|status|images|device>');
 } catch (error) {
   fail(error instanceof Error ? error.message : 'インボックスの操作に失敗しました');
 }

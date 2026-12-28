@@ -4,6 +4,7 @@
 // リポジトリへ commit する道具なので、リポジトリに残したくない物はそちらへ流さず、ここで読むだけにする。
 //
 //   node scripts/engine.mjs memo-peek.mjs            … 直近2日に置いた物
+//   node scripts/engine.mjs memo-peek.mjs --full     … 本文を300字で切らずに全部出す
 //   node scripts/engine.mjs memo-peek.mjs --days 7   … 直近7日（一時置き場は7日で消える）
 //
 // 画像は ~/Pictures/スマホから/一時置き場/<メモID>_<番号>.jpg（PHONE_IMAGES_DIR で差し替え可）。どのリポジトリにも
@@ -17,6 +18,8 @@ import { SHARE_ORIGIN } from './share-origin.mjs';
 const API_BASE = (process.env.MY_BRIEFS_REVIEW_API ?? `${SHARE_ORIGIN}/api`).replace(/\/$/, '');
 const daysArg = process.argv.indexOf('--days');
 const DAYS = daysArg > 0 ? Number(process.argv[daysArg + 1]) : 2;
+// 本文は既定で300字まで。文字起こしのような長い文は --full で読む（textLength が300を超えていたら切れている）
+const FULL = process.argv.includes('--full');
 const OUT = path.join(process.env.PHONE_IMAGES_DIR ?? path.join(homedir(), 'Pictures', 'スマホから'), '一時置き場');
 
 const credentials = reviewCredentialsFile();
@@ -54,7 +57,8 @@ for (const listed of items.filter((i) => !i.deletedAt && i.createdAt >= since)) 
     }
     files.push(file);
   }
-  result.push({ id: item.id, createdAt: item.createdAt, keep: Boolean(item.keep), text: String(item.text ?? '').slice(0, 300), files });
+  const text = String(item.text ?? '');
+  result.push({ id: item.id, createdAt: item.createdAt, keep: Boolean(item.keep), text: FULL ? text : text.slice(0, 300), textLength: text.length, files });
 }
 result.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 console.log(JSON.stringify({ ok: true, items: result }));

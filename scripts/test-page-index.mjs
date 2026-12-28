@@ -17,11 +17,28 @@ import { applyState, entryFor, syncCommands } from './page-put.mjs';
 import { plan } from './index-retention.mjs';
 import { groupFiles, shellStamp } from './shell-put.mjs';
 import { streamPatch } from './stream-set.mjs';
-import { EXCLUDE, findLeaks } from './export-public.mjs';
+import { EXCLUDE, applyReplacements, findLeaks } from './export-public.mjs';
 import { liveExtensionEntries } from './share-extension.mjs';
+import { markTitle } from './title-mark.mjs';
 
 const tmp = mkdtempSync(path.join(tmpdir(), 'kyoyukun-index-test-'));
 try {
+  // title-mark：完成品として開く4種類だけに印を付け、それについての報告には付けない
+  for (const [title, file, want] of [
+    ['新製品の紹介', 'talks/a.present.html', '🖥️ 新製品の紹介'],
+    ['園芸の本｜本文のゲラ', 'book/reader/index.html', '📖 園芸の本｜本文のゲラ'],
+    ['園芸の本｜組み直した版', 'book/garden-gera-2026-05-10.html', '📖 園芸の本｜組み直した版'],
+    ['園芸の本のゲラ｜見出しの付け直し', 'book/headings.html', '園芸の本のゲラ｜見出しの付け直し'],
+    ['園芸の本｜ゲラの共有の方式', 'book/garden-gera-sharing-2026-05-10.html', '園芸の本｜ゲラの共有の方式'],
+    ['園芸の本 初稿で確認する点', 'book/first-draft-guide-2026-05-10.html', '園芸の本 初稿で確認する点'],
+    ['植物園めぐり 5/10（日）しおり（持ち物）', 'trip/plan.html', '🎒 植物園めぐり 5/10（日）しおり（持ち物）'],
+    ['しおりの直し方', 'trip/fix.html', 'しおりの直し方'],
+    ['種まきの記事 追記プレビュー 5/10（日）｜園芸の本', 'blog/p.html', '📝 種まきの記事 追記プレビュー 5/10（日）｜園芸の本'],
+    ['下書きの保存先の比較', 'blog/c.html', '下書きの保存先の比較'],
+    ['📖 📖 新刊のゲラ', 'book/x.html', '📖 新刊のゲラ'],
+    ['🎞️ 新製品の紹介', 'talks/a.present.html', '🖥️ 新製品の紹介'],
+  ]) assert.equal(markTitle(title, file, ''), want);
+
   // page-meta
   assert.deepEqual(readPageMeta(`<html><head><meta charset="utf-8"><meta name="brief-stream" content="kyoyukun">
     <meta content='both' name='brief-account'><meta name="brief-standalone" content="corners"><meta name="brief-context" content="none"></head>
@@ -65,6 +82,9 @@ try {
     { path: 'docs/p.html', slug: 'p', share: 'public', until: '2099-01-01', revoke: true, stream: 'new', account: 'both' });
   assert.deepEqual(entryFor({ relPath: 'docs/p.html', slug: 'p', meta: {}, flags: { share: 'off', revoke: 'off', title: '題' }, previous }),
     { path: 'docs/p.html', slug: 'p', revoke: false, stream: 'old', account: 'both', title: '題' });
+  assert.equal(entryFor({ relPath: 'x/p.html', slug: 'p', meta: {}, flags: { 'moved-from': 'docs/p.html' }, previous }).movedFrom, 'docs/p.html');
+  assert.equal(entryFor({ relPath: 'y/p.html', slug: 'p', meta: {}, flags: { 'moved-from': 'x/p.html' }, previous: { ...previous, movedFrom: 'docs/p.html' } }).movedFrom, 'docs/p.html',
+    '2回移しても最初のパスを残す');
   assert.equal(entryFor({ relPath: 'docs/p.html', slug: 'p', meta: {}, flags: {}, previous: { ...previous, titleSet: true, title: '指定した題' } }).title, '指定した題',
     '題を指定してあったページは、載せ直しても題を保つ');
   assert.deepEqual(entryFor({ relPath: 'n.html', slug: 'n', meta: { stream: 's' }, flags: { share: 'internal', until: '2099-02-02' }, previous: null }),
@@ -124,6 +144,9 @@ try {
   {
     const gate = { words: ['社名'], patterns: ['(?<![0-9a-fA-F-])[1-9][0-9]{11}(?![0-9])'] };
     assert.deepEqual(findLeaks(`a\n// 社名 の決まり\naccount: ${'123456'}${'789012'}\naccount: 000000000000\nid: bbbbbbbb-0000-4000-8000-000000000002`, gate).map((h) => h.line), [2, 3]);
+    const rules = { replace: [{ files: ['a.md'], from: '赤い花', to: '花' }] };
+    assert.equal(applyReplacements('a.md', '赤い花と赤い花', rules), '花と花', '公開版だけの置き換えは全部の箇所に当てる');
+    assert.equal(applyReplacements('b.md', '赤い花', rules), '赤い花', '書いていないファイルは置き換えない');
     assert.ok(EXCLUDE.some((re) => re.test('docs/x.html')), '作業の記録は書き出さない');
   }
 

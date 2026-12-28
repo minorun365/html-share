@@ -1,16 +1,17 @@
-/* テーマ glass：すりガラス調の水色（Marp のテーマ glass と同じ値）。
-   淡いターコイズの地の右下から、青→ターコイズの輪が覗く。カードは輪が透ける白いガラス */
+/* テーマ glass：すりガラス調の水色。
+   淡い地の四隅に水色の色だまりを置く（ページの page-style/brief.css と同じ値）。カードは地の色が透ける白いガラス */
 :root {
   --t-head: "Toppan Bunkyu Midashi Gothic", "Hiragino Sans", system-ui, sans-serif;
   --t-head-weight: 700;  /* 見出しゴシックは900の1書体だけなので700でも同じ字面。Mac以外（iPhone）は代わりのヒラギノが太字になる */
   --t-base: #f1fafc;
   --t-wash:
-    radial-gradient(52vw 46vw at 96% 100%, rgba(34, 211, 238, .30), transparent 70%),
-    radial-gradient(40vw 34vw at 0% 0%, rgba(14, 165, 233, .08), transparent 70%),
-    #f1fafc;
-  --t-bar: rgba(241, 250, 252, .78);
-  --t-bar-line: rgba(8, 145, 178, .12);
+    radial-gradient(70% 55% at 0% 0%,rgba(125,190,222,.38),transparent 62%),
+    radial-gradient(60% 60% at 100% 100%,rgba(103,214,232,.50),transparent 64%),
+    radial-gradient(40% 35% at 70% 100%,rgba(140,190,228,.34),transparent 70%),
+    radial-gradient(55% 45% at 100% 40%,rgba(178,243,248,.42),transparent 70%),
+    #f3fafc;
   --t-title: #0d1b24;
+  --t-halo: #d2eaf5;  /* 上バーの題名と記号の周りの光。左上の色だまりに近い水色 */
   --t-link: #0284c7;
   --t-dot: #06b6d4;
   --t-line: rgba(8, 145, 178, .22);
@@ -31,16 +32,4 @@
   --t-cta-shadow: 0 8px 20px rgba(8, 120, 170, .25);
   --t-mark-v: linear-gradient(180deg, #0ea5e9, #22d3ee);
   --safe-top: #f1fafc;
-}
-/* スライドと同じ輪。右下に固定し、スクロールしても位置を変えない */
-html body::after {
-  content: ""; position: fixed; z-index: -1; pointer-events: none;
-  width: min(46vw, 560px); aspect-ratio: 1; border-radius: 50%;
-  right: calc(min(46vw, 560px) * -.38); bottom: calc(min(46vw, 560px) * -.22);
-  background: conic-gradient(from 200deg, #0284c7, #06b6d4, #22d3ee, #a5f3fc, #ecfeff, #0284c7);
-  -webkit-mask: radial-gradient(circle, transparent 0 62%, #000 62.4%);
-  mask: radial-gradient(circle, transparent 0 62%, #000 62.4%);
-}
-@media (max-width: 46rem) {
-  html body::after { width: 300px; right: -150px; bottom: -60px; }
 }

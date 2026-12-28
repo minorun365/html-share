@@ -12,6 +12,18 @@ const reviewHtml = readFileSync(path.join(root, 'shell', 'review.html'), 'utf8')
 const buildSource = readFileSync(path.join(root, 'scripts', 'build.mjs'), 'utf8');
 
 new Function(statusSource);
+
+// ── iPhone のホーム画面アプリで、時計の行（--t-base の1色）と下の背景の間が割れて見えないこと ──
+// 見た目の確認はホーム画面アプリで「途中までスクロール→勢いよく先頭へ」を録画して行う（kb-mobile-web-verify の simulator.md）
+const barTheme = readFileSync(path.join(root, 'shell', 'themes', '_base.css'), 'utf8');
+const barTop = barTheme.match(/:is\(\.topbar-inner, \.top-in\)::after \{([^}]*)\}/)?.[1] ?? '';
+assert.match(barTop, /top: -100vh/, '上バーが下へずれても背景がのぞかないよう、バーの上へ1画面分の面を続ける');
+assert.match(barTop, /linear-gradient\(var\(--t-base\)/, 'バーの上の面は時計の行と同じ色から始める');
+const briefSource = readFileSync(path.join(root, 'page-style', 'brief.css'), 'utf8');
+assert.match(briefSource, /@media \(max-width:46rem\)\{\s*body::after\{[^}]*position:fixed[^}]*linear-gradient\(var\(--page-bg\)/, '個別ページの背景も時計の行と同じ色から始める');
+assert.match(indexHtml, /body\.page-open #frame \{ background: var\(--frame-top, var\(--t-base/, '枠の地色も時計の行と同じ色にする（白だと跳ね返りで白い帯が出る）');
+assert.match(statusSource, /framed\s*\?\s*document\.querySelector\('meta\[name="theme-color"\]'\)/, '旧形式のページを枠で開いたときは、上端を時計の行の色から始める');
+assert.match(statusSource, /\.mybriefs-safe-area-surface\.framed \{[^}]*linear-gradient/, '旧形式のページの上端を固定した面でなだらかにつなぐ');
 new Function(shellSource);
 
 const reviewInlineScripts = [...reviewHtml.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)]
@@ -41,7 +53,14 @@ assert.match(statusSource, /body \{\s*background-color: var\(--mybriefs-safe-top
 assert.doesNotMatch(statusSource, /body \{\s*background-color: var\(--mybriefs-page-bg/, 'body の地色を本文色に戻さない');
 // 経緯の説明でコメントに旧色が出ることはあるので、実際の値の指定だけを見る
 assert.doesNotMatch(statusSource, /var\(--mybriefs-safe-top, #0e0d6a\)/, 'CSSのフォールバック色を現行の #0a4695 にする');
-assert.match(statusSource, /const safeTop = '#0a4695';/, '上端色は1か所の定数に固定してトップ・インボックスと揃える');
+// ホーム画面のアプリで枠を開いたとき、上端に不透明な固定の面が無いと iOS のぼかしが枠の上側へかかる
+const topEdge = indexHtml.match(/body\.page-open #frame-top-edge \{([^}]*)\}/)?.[1] ?? '';
+assert.match(indexHtml, /<div id="frame-top-edge" aria-hidden="true"><\/div>/, '枠の上端に置く面がある');
+assert.match(topEdge, /position: fixed; inset: 0 0 auto/, '枠の上端の面は画面の上端へ固定する');
+assert.match(topEdge, /background-color: var\(--frame-top/, '枠の上端の面は不透明な単色で塗る');
+const topEdgeHeight = Number(topEdge.match(/height: (\d+)px/)?.[1]);
+assert.ok(topEdgeHeight >= 5 && topEdgeHeight <= 8, '枠の上端の面は5〜8px（薄いとぼやけが残り、厚いとボタンが欠ける）');
+assert.match(statusSource, /const safeTop = framed[\s\S]{0,120}: '#0a4695';/, '上端色は1か所の定数に固定してトップ・インボックスと揃える');
 
 // ── PWA（ホーム画面Webアプリ）は「追加した時点のHTML」で起動時の色が決まる ──────
 // theme-color を実行時にJSで書き換えても間に合わず、ステータスバー領域だけ色が外れて
@@ -207,6 +226,17 @@ for (const [what, pattern] of [
 ]) {
   assert.match(reviewHtml, pattern, `インボックスもトップと同じ${what}にする`);
 }
+
+// ── 上バーは板も線も置かず、下を通る中身をぼかして透かす ──────────────────
+// ぼかしを .topbar 自身へ付けると、中の position: fixed のメニューが上バー基準の位置へずれる
+const themeBase = readFileSync(path.join(root, 'shell', 'themes', '_base.css'), 'utf8');
+const topbarRules = [...themeBase.matchAll(/^html body \.topbar(?:, html body \.top)? \{([^}]*)\}/gm)].map((m) => m[1]).join('');
+assert.match(topbarRules, /background: transparent !important/, '上バーの地を塗らない');
+assert.doesNotMatch(topbarRules, /backdrop-filter/, 'ぼかしは .topbar 自身ではなく疑似要素に付ける');
+assert.doesNotMatch(indexHtml, /#home\.on \{[^}]*animation: [^;]*\b(both|forwards)\b/, '一覧の出る動きを残さない（上バーのぼかしが背景まで届かなくなる）');
+assert.match(themeBase, /html body :is\(\.topbar-inner, \.top-in\)::before \{[^}]*mask: linear-gradient/, 'ぼかしを下端へ向かって消す');
+
+assert.match(themeBase, /html body \.top :is\(\.kicker, h1, a, button\) \{ color: var\(--t-title\)/, 'オフラインと試し版の題名を、淡い地に白い文字のまま残さない');
 
 // ── 一覧の多段組みは2枚のシェルで同じ寸法にそろえる ──────────────────────
 // 段数ではなく列幅で指定することで「最大3段・画面幅に応じて自動」になる。
@@ -653,7 +683,7 @@ assert.doesNotMatch(indexHtml, /status=waiting/, '待機中だけに絞り込ん
 // 一覧を読み込み直さずに前面へ戻る経路（インボックスから戻る・PWAの再表示）がある
 assert.match(
   indexHtml,
-  /visibilitychange[\s\S]{0,160}refreshInboxDot\(\)/,
+  /visibilitychange', \(\) => resume\(\)\)[\s\S]{0,1400}async function resume\([\s\S]{0,160}refreshInboxDot\(/,
   '前面へ戻ったときに印を取り直す',
 );
 

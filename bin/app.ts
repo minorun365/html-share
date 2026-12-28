@@ -21,9 +21,13 @@ interface InstanceFile {
   contentExtraCidrsFile?: string;
   legacyShareKeyUntil?: number;
   networkLabel?: string;
+  accessLogRetentionDays?: number;
   openInternalShares?: string[];
   pageIndex?: string | boolean;
+  shellVersion?: string;
   resourcePrefix?: string;
+  appsDashboard?: boolean;
+  appsReadTables?: string[];
 }
 
 function readInstanceFile(): InstanceFile {
@@ -77,10 +81,27 @@ if (rotated) {
   }
 }
 
+// 2回目以降に替えたインスタンスは、1つ前の鍵を .signing-key-previous に持つ（無ければ最初の鍵の .share-salt）
+const previousKeyFile = path.join(INSTANCE_DIR, '.signing-key-previous');
+const previousKey = existsSync(previousKeyFile) ? readFileSync(previousKeyFile, 'utf8').trim() : shareSalt;
+if (rotated && (previousKey.length < 24 || previousKey === signingKey)) throw new Error('.signing-key-previous は .signing-key と別の、24文字以上の値にしてください');
+
+// 本人のログインと閲覧面への受け渡しの鍵。ownerSessionParameterName を書いたインスタンスだけ、共有URLの鍵と分ける
+const ownerSessionParameterName = app.node.tryGetContext('ownerSessionParameterName') as string | undefined;
+const sessionKeyFile = path.join(INSTANCE_DIR, '.session-key');
+if (Boolean(ownerSessionParameterName) !== existsSync(sessionKeyFile)) {
+  throw new Error('cdk.json の context.ownerSessionParameterName と .session-key は、両方そろえるか両方外してください（README「ログインの鍵を分ける」）');
+}
+const sessionKey = ownerSessionParameterName ? readFileSync(sessionKeyFile, 'utf8').trim() : signingKey;
+if (ownerSessionParameterName && (sessionKey.length < 32 || [signingKey, previousKey, shareSalt].includes(sessionKey))) {
+  throw new Error('.session-key は共有URLの鍵と別の、32文字以上の値にしてください');
+}
+
 const allowedCidrs = loadAllowedCidrs();
 // 閲覧面（contentDomainName）だけに足す社内IP（instance.json の contentExtraCidrsFile。形式は allowedCidrsFile と同じ）。
 // 管理面のドメインにだけ固定の出口IPが割り当てられている利用者を、閲覧面でも通すための一時的な追加に使う
-const contentExtraCidrs = loadAllowedCidrs(instance.contentExtraCidrsFile);
+// 書いていなければ足さない（undefined を渡すと loadAllowedCidrs の既定で allowedCidrsFile を二重に読む）
+const contentExtraCidrs = instance.contentExtraCidrsFile ? loadAllowedCidrs(instance.contentExtraCidrsFile) : [];
 
 const requiredContext = (key: string): string => {
   const value = app.node.tryGetContext(key) as string | undefined;
@@ -94,7 +115,10 @@ if (!account) throw new Error('instance.json の account が空です（また�
 
 new MyBriefsStack(app, instance.stackName ?? 'MyBriefsStack', {
   shareSigningKey: signingKey,
-  legacyShareKey: rotated ? shareSalt : undefined,
+  sessionKey,
+  ownerSessionParameterName,
+  nextShell: instance.shellVersion === 'next',
+  legacyShareKey: rotated ? previousKey : undefined,
   legacyShareKeyUntil: rotated ? instance.legacyShareKeyUntil : undefined,
   allowedCidrs,
   customDomainName: requiredContext('customDomainName'),
@@ -116,12 +140,15 @@ new MyBriefsStack(app, instance.stackName ?? 'MyBriefsStack', {
   signedViews: app.node.tryGetContext('signedViews') as { publicKeyPem: string; privateKeyParameterName: string } | undefined,
   contentExtraCidrs,
   networkLabel: instance.networkLabel,
+  accessLogRetentionDays: instance.accessLogRetentionDays,
   openInternalShares: (instance.openInternalShares ?? []).map((s) => {
     if (!/^[0-9]{10}:[a-z0-9][a-z0-9-]*$/.test(s)) throw new Error(`instance.json の openInternalShares が不正です: ${s}`);
     return s;
   }),
   resourcePrefix: instance.resourcePrefix,
   authText: instance.authText ?? {},
+  appsDashboard: instance.appsDashboard === true,
+  appsReadTables: instance.appsReadTables ?? [],
   pageIndex: ((value) => {
     if (value == null || value === false) return undefined;
     if (value !== 'shadow' && value !== 'live') throw new Error(`instance.json の pageIndex が不正です: ${value}（shadow か live）`);

@@ -93,6 +93,15 @@ assert(addUrl.pathname === '/passkeys/add' && addUrl.searchParams.get('client_id
   assert(JSON.parse(out) === evil, 'script へ埋めた値が元の値に戻りません');
 }
 
+// ── script の中へ埋める値。値の中のタグで script を閉じさせない ──
+{
+  const { scriptJson } = await import('../functions/auth-handler.mjs');
+  const evil = '/u/a/</script><script>alert(1)</script>?x=1&y=2';
+  const out = scriptJson(evil);
+  assert(!/[<>&]/.test(out), 'script の中へタグがそのまま残っています');
+  assert(JSON.parse(out) === evil, 'script へ埋めた値が元の値に戻りません');
+}
+
 // ── 名簿（guests の members）。アドレスは置かず、鍵つきハッシュで照合する ──
 {
   const { memberHash, guestForEmail } = await import('../functions/auth-handler.mjs');

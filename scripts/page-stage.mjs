@@ -24,6 +24,7 @@ import { pathToFileURL } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { INSTANCE_DIR, instanceConfig, repoBase } from './instance.mjs';
 import { argsForEntry } from './live-publish.mjs';
+import { localLinkLine } from './local-link.mjs';
 
 /** 索引（DynamoDB）が正本のインスタンスか。そうなら台帳は見ず、1ページだけ載せるコマンド（page:put）で出す */
 const indexIsLive = () => instanceConfig().pageIndex === 'live';
@@ -51,6 +52,40 @@ export function injectStageBanner(html) {
   const bar = '\n<div data-brief-stage="preview" style="font:600 12px/1.5 system-ui,sans-serif;text-align:center;'
     + 'padding:6px 12px;background:#fff4d6;color:#6b4e00">速報版（検査前）　裏で検査中です。検査が済むとこの帯が消えます</div>';
   return /<body[^>]*>/i.test(html) ? html.replace(/(<body[^>]*>)/i, `$1${bar}`) : html;
+}
+
+/** 「このページの経緯」の枠の本文（無ければ null） */
+export function contextText(html) {
+  const m = html.match(/<div\b[^>]*class=["'][^"']*\bcontext\b[^"']*["'][^>]*>([\s\S]*?)<\/div>/i);
+  return m ? m[1].replace(/<[^>]+>/g, '').replace(/\s+/g, '') : null;
+}
+
+/** 2つの文の近さ（隣り合う2文字の重なり。1で同じ、0で別物） */
+export function similarity(a, b) {
+  const grams = (t) => new Set(Array.from({ length: Math.max(t.length - 1, 0) }, (_, i) => t.slice(i, i + 2)));
+  const x = grams(a);
+  const y = grams(b);
+  if (!x.size || !y.size) return a === b ? 1 : 0;
+  return (2 * [...x].filter((g) => y.has(g)).length) / (x.size + y.size);
+}
+
+/** 前に見せた版を、別の依頼への答えで上書きしようとしているか。
+ *  「このページの経緯」には依頼の発端を書くので、そこが大きく変わっていたら別の依頼とみなす */
+export function overwritesAnotherAnswer(before, after) {
+  const a = contextText(before);
+  const b = contextText(after);
+  return a !== null && b !== null && similarity(a, b) < 0.6;
+}
+
+/** 毎回最新の内容へ差し替える約束の固定ページ（ルーチンの結果など。ファイル名の末尾が -latest） */
+export const isFixedPage = (file) => /-latest\.html$/.test(file);
+
+/** commit 済みの版（git の外・未 commit なら null） */
+function committedVersion(abs) {
+  const real = realpathSync(abs);
+  const r = spawnSync('git', ['-C', path.dirname(real), 'show', `HEAD:./${path.basename(real)}`],
+    { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  return r.status === 0 ? r.stdout : null;
 }
 
 const isDirect =process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname);
@@ -85,6 +120,15 @@ async function main() {
   if (cmd === 'check') process.exit(await check(abs, npm, secs));
 
   // ── preview / finish ──
+  // 本人は前の回答のページを後から開き直すので、別の依頼への答えで同じ URL を上書きしない
+  const shown = flags.has('--same-page') || isFixedPage(abs) ? null : committedVersion(abs);
+  if (shown && overwritesAnotherAnswer(shown, readFileSync(abs, 'utf8'))) {
+    console.error('❌ 「このページの経緯」が前の版と別の依頼になっています。前の回答が開けなくなるので、上書きしません。');
+    console.error('   今回の内容は新しいファイル名で保存し、page:add で別のページとして載せてください。');
+    console.error(`   このファイルの前の版は git -C ${path.dirname(realpathSync(abs))} show HEAD:./${path.basename(abs)} で取り出して戻せます。`);
+    console.error('   しおりや共有中のページのように、同じ URL で最新だけを見せるページのときだけ --same-page を付けます。');
+    process.exit(4);
+  }
   const live = indexIsLive();
   let plan = null;
   let putArgs = [];
@@ -131,6 +175,12 @@ async function main() {
     const cleaned = removeStage(src);
     if (cleaned !== src) writeFileSync(abs, cleaned);
   } else {
+    const broken = await previewBlockers(src);
+    if (broken.length) {
+      console.error(`❌ ${broken.join('\n   ')}`);
+      console.error('   直してからもう一度 page:preview を打ってください。');
+      process.exit(5);
+    }
     const staged = addStage(src);
     if (staged !== src) writeFileSync(abs, staged);
   }
@@ -190,10 +240,20 @@ async function main() {
   if (status.length) console.log(status.map((l) => `   ${l.trim()}`).join('\n'));
   console.log(`   ${page.title}`);
   console.log(`   ${url || '⚠️ URL を引けませんでした。npm run url -- ' + page.slug}`);
+  const local = localLinkLine(abs);
+  if (local) console.log(`   ${local}`);
   console.log(`   HTTP ${http}／S3の実体 ${landed === true ? 'あり' : '確かめられず（環境変数かcdk-outputs.jsonが無い）'}`);
   if (cmd === 'preview') console.log('   裏の検査（page:check）が済んだら、直して page:finish で差し替えます');
+  if (cmd === 'finish') console.log('   アプリ内ブラウザに速報版が残るので、同じタブでこの URL を開き直します');
   if (shipMsg !== null) process.exit(ship(abs, shipMsg, extras) ? 0 : 1);
   process.exit(0);
+}
+
+/** 速報版でも止める崩れ。本人が最初に見るのは速報版なので、一目で崩れて見える「図の文字だけ大きい」と
+ *  「カードの本文が枠の端にくっつく」は検査を待たずに止める（文字列を見るだけで、待ち時間は増えない） */
+export async function previewBlockers(src) {
+  const { oversizedFigureErrors, cardHeadingErrors } = await import('./check-brief-style.mjs');
+  return [...oversizedFigureErrors(src), ...cardHeadingErrors(src)];
 }
 
 /** 引数を、旗・--ship のメッセージ・位置引数（HTML と追加のパス）に分ける */
@@ -230,6 +290,40 @@ export function ledgerDiffIsOwn(diff, abs) {
   return own === 1;
 }
 
+/** 他のセッションの行が混ざった台帳を、丸ごと commit してよいか。よければ null、だめなら理由。
+ *  commit せずに残すと、台帳がずっと未コミットのままになり、リモート側で台帳が変わった時点で手元が分岐したまま解けない
+ *  よいのは、commit 済みの版からページが1つも消えず、足された行の HTML がどれも commit 済み（committed(path) が真）で、
+ *  既存ページの変更が題とテーマだけのとき。並び順の違いは問わない。abs は今回一緒に commit する HTML */
+export function ledgerWholeBlocker(headText, workText, abs, committed) {
+  const read = (text) => {
+    const doc = parseYaml(text) ?? {};
+    const { pages = [], ...others } = doc;
+    const map = new Map();
+    for (const p of pages) {
+      const e = typeof p === 'string' ? { path: p } : p;
+      if (!e?.path) throw new Error('path の無い行があります');
+      if (map.has(e.path)) throw new Error(`${e.path} が二重に登録されています`);
+      map.set(e.path, e);
+    }
+    return { map, others: JSON.stringify(others) };
+  };
+  let head; let work;
+  try {
+    head = read(headText);
+    work = read(workText);
+  } catch (e) { return `台帳を読めません（${e.message}）`; }
+  if (head.others !== work.others) return 'ページの一覧以外（テーマの定義など）が変わっています';
+  const rest = ({ title, stream, ...r }) => JSON.stringify(Object.entries(r).sort(([a], [b]) => (a < b ? -1 : 1)));
+  for (const [p, e] of head.map) {
+    if (!work.map.has(p)) return `${p} の行が消えています`;
+    if (!abs.some((a) => a.endsWith(`/${p}`)) && rest(e) !== rest(work.map.get(p))) return `${p} の題とテーマ以外の設定が変わっています`;
+  }
+  for (const p of work.map.keys()) {
+    if (!head.map.has(p) && !abs.some((a) => a.endsWith(`/${p}`)) && !committed(p)) return `${p} の HTML がまだ commit されていません`;
+  }
+  return null;
+}
+
 /** HTML・台帳の自分の行・追加のパスを、リポジトリごとに git-ship で commit・push する */
 function ship(abs, msg, extras) {
   const real = (p) => (existsSync(p) ? realpathSync(p) : path.resolve(p));
@@ -252,11 +346,15 @@ function ship(abs, msg, extras) {
   add(abs);
   extras.forEach(add);
   const ledger = real(path.join(INSTANCE_DIR, 'pages.yaml'));
-  // 索引が正本のインスタンスには台帳が無い（commit するのは HTML と追加のパスだけ）
-  const ld = indexIsLive() ? { stdout: '' } : spawnSync('git', ['-C', path.dirname(ledger), 'diff', '-U0', '--', ledger], { encoding: 'utf8' });
+  // 索引が正本のインスタンスでも、台帳へ手で足した行は残る。commit しないと手元の分岐が解けなくなるので、台帳があれば見る
+  const ld = !existsSync(ledger) ? { stdout: '' } : spawnSync('git', ['-C', path.dirname(ledger), 'diff', '-U0', '--', ledger], { encoding: 'utf8' });
   const own = ledgerDiffIsOwn(ld.stdout || '', [abs, real(abs)]);
   if (own === true) add(ledger);
-  else if (own === false) console.error('⚠️ pages.yaml に自分の行以外の変更が混ざっているので、台帳は commit していません（my-briefs references/ledger-staging.md の手順で別に commit する）');
+  else if (own === false) {
+    const why = wholeLedgerBlocker(ledger, [abs, real(abs)]);
+    if (!why) add(ledger);
+    else console.error(`⚠️ pages.yaml に自分の行以外の変更が混ざっているので、台帳は commit していません（${why}。my-briefs references/ledger-staging.md の手順で別に commit する）`);
+  }
   let ok = true;
   const env = { ...process.env, PATH: `${path.join(homedir(), '.local/bin')}:${process.env.PATH ?? ''}` };
   for (const [repo, paths] of groups) {
@@ -270,6 +368,20 @@ function ship(abs, msg, extras) {
     }
   }
   return ok;
+}
+
+/** ledgerWholeBlocker に、実際の台帳と git の状態を渡す */
+function wholeLedgerBlocker(ledger, abs) {
+  const git = (dir, ...a) => spawnSync('git', ['-C', dir, ...a], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const head = git(path.dirname(ledger), 'show', `HEAD:./${path.basename(ledger)}`);
+  if (head.status !== 0) return 'commit 済みの台帳を読めません';
+  const committed = (p) => {
+    const file = path.join(repoBase(), p);
+    if (!existsSync(file)) return false;
+    const rp = realpathSync(file);
+    return git(path.dirname(rp), 'cat-file', '-e', `HEAD:./${path.basename(rp)}`).status === 0;
+  };
+  return ledgerWholeBlocker(head.stdout, readFileSync(ledger, 'utf8'), abs, committed);
 }
 
 /** 台帳（pages.yaml）で、このファイルを指す行（無ければ null） */

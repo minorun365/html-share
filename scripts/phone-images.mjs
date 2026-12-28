@@ -61,7 +61,7 @@ export function prune(dir = imagesDir(), now = Date.now()) {
  * 届いている束を取り込む。only を渡すとその束だけ（/inbox が依頼の画像だけを取るとき）。
  * request は review-inbox.mjs の API 呼び出し、download は URL → Buffer。
  */
-export async function pullImages({ request, download, only, dir = imagesDir() }) {
+export async function pullImages({ request, download, only, dir = imagesDir(), now = Date.now() }) {
   const listed = await request('/uploads');
   const wanted = (listed.items ?? []).filter((item) => !only || only.includes(item.batchId));
   const index = readIndex(dir);
@@ -88,7 +88,7 @@ export async function pullImages({ request, download, only, dir = imagesDir() })
     await request(`/uploads/${batch.batchId}/done`, { method: 'POST', body: {} });
     pulled.push({ batchId: batch.batchId, createdAt: batch.createdAt, note: batch.note || '', taskId: batch.taskId || null, files });
   }
-  prune(dir);
+  prune(dir, now);
   return pulled;
 }
 

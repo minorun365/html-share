@@ -8,6 +8,9 @@ import { spawnSync } from 'node:child_process';
 import { expectedTheme } from './check-brief-style.mjs';
 import { briefCss } from './new-brief.mjs';
 
+// refresh-brief-css.mjs の NO_MARKER と同じ（あちらがこのファイルを読むので、値をここにも置く）
+const NO_MARKER = ':root[data-brief] .wrap b,:root[data-brief] .wrap strong{background:none!important;padding:0}';
+
 export function v1Css() {
   const file = path.join(homedir(), '.claude/skills/kb-html-briefing/references/modern-layout.md');
   const source = readFileSync(file, 'utf8');
@@ -98,7 +101,7 @@ export function convertHtml(html, file, { themeRoots } = {}) {
   const style = html.match(/(<style\b[^>]*>)([\s\S]*?)(<\/style\s*>)/i);
   if (!style) throw new Error('style 要素がありません');
   const result = pageCss(style[2]);
-  let converted = html.slice(0, style.index) + style[1] + '\n' + briefCss() + '\n' + result.css + '\n' + style[3] + html.slice(style.index + style[0].length);
+  let converted = html.slice(0, style.index) + style[1] + '\n' + briefCss() + '\n' + NO_MARKER + '\n' + result.css + '\n' + style[3] + html.slice(style.index + style[0].length);
   converted = converted.replace(/<html\b[^>]*>/i, (s) => s.slice(0, -1) + ` data-brief="${theme}">`);
   if (pageText(html) !== pageText(converted)) throw new Error('文字列が変わったため書き込みを中止しました');
   return { ...result, html: converted, theme, skipped: false };

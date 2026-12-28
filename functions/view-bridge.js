@@ -22,7 +22,7 @@ async function handler(event) {
   if (/^\/(s|public|shared)\//.test(uri)) return redirectTo(CONTENT_ORIGIN + uri);
 
   // 共有URLの署名。閲覧面のページの上のバー（別オリジン）が頼んでくる。署名鍵は閲覧面へ渡さず、ここで署名だけ返す。
-  // 本人確認は Cookie で行い、応答を読めるのは閲覧面のオリジンだけ（CORS）。期限は30日まで（auth.js の決まりと同じ）
+  // 本人確認は Cookie で行い、応答を読めるのは閲覧面のオリジンだけ（CORS）。期限は90日まで（auth.js の決まりと同じ）
   if (uri === '/sign') {
     var q = request.querystring || {};
     var mode = q.m && q.m.value;
@@ -30,7 +30,7 @@ async function handler(event) {
     var slug = q.s && q.s.value;
     var signed = { statusCode: 400, body: {} };
     if ((mode === 'p' || mode === 'i') && /^[0-9]{10}$/.test(until || '') && /^[a-z0-9-]+$/.test(slug || '')) {
-      var limit = Math.floor(Date.now() / 1000) + 30 * 86400 + 3600;
+      var limit = Math.floor(Date.now() / 1000) + 90 * 86400 + 3600;
       // CloudFront Functions は引数の中の await を書けない（SyntaxError: await in arguments）。いったん変数へ受ける
       var signOwner = await ownerOf(slug);
       if (!hasAccount(request, signOwner)) signed.statusCode = 401;
@@ -64,7 +64,7 @@ async function handler(event) {
     var accounts = (isOwner(request) ? 'w' : '') + (isMe(request) ? 'm' : '');
     var expires = String(Math.floor(Date.now() / 1000) + HANDOFF_SECONDS);
     var signature = crypto
-      .createHmac('sha256', SHARE_KEY)
+      .createHmac('sha256', SESSION_KEY)
       .update('handoff:' + accounts + ':' + expires + ':' + page[1])
       .digest('hex');
     return redirectTo(CONTENT_ORIGIN + '/_in/' + accounts + '/' + expires + '/' + signature + '/' + page[1] + rest);

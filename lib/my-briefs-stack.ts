@@ -29,12 +29,18 @@ import type { Construct } from 'constructs';
 export interface MyBriefsStackProps extends StackProps {
   /** 署名鍵（本人のログイン・閲覧面への受け渡し・共有URLの署名）。.signing-key があればその中身、無ければ .share-salt */
   readonly shareSigningKey: string;
+  /** 本人のログインと閲覧面への受け渡しの鍵。分けていなければ shareSigningKey と同じ値 */
+  readonly sessionKey?: string;
+  /** その鍵を置いた SecureString。書いたインスタンスだけ共有URLの鍵（sessionSigningParameterName）と分ける */
+  readonly ownerSessionParameterName?: string;
+  /** 新しい画面（instance.json の shellVersion: next）。画像などの再利用・軽い一覧・管理面の CSP も一緒に有効にする */
+  readonly nextShell?: boolean;
   /**
    * 署名鍵を替えたインスタンスの、替える前の鍵（.share-salt の中身）。この鍵で署名した共有URLを、
    * 期限が legacyShareKeyUntil までの物だけ通す。期限が切れたURLは「もう一度見たい」の画面へ送るだけ
    */
   readonly legacyShareKey?: string;
-  /** 替える前の鍵で署名した共有URLを通す期限（unix秒。替えた時刻＋30日＋1時間） */
+  /** 替える前の鍵で署名した共有URLを通す期限（unix秒。替えた時刻＋90日＋1時間） */
   readonly legacyShareKeyUntil?: number;
   /** 同僚共有を許可する社内 IP の CIDR 一覧 */
   readonly allowedCidrs: string[];
@@ -91,6 +97,8 @@ export interface MyBriefsStackProps extends StackProps {
    * publicKeyPem は公開鍵（PEM）、privateKeyParameterName は秘密鍵を入れた SSM の SecureString の名前
    */
   readonly signedViews?: { publicKeyPem: string; privateKeyParameterName: string };
+  /** CloudFront のアクセスログを残す日数。省略時は90日 */
+  readonly accessLogRetentionDays?: number;
   /** 社内限定リンクを開くネットワークの説明（例: 「VPN / 社内LAN」）。拒否画面とリンクプレビューに出す */
   readonly networkLabel?: string;
   /** IPを見ずに通す社内限定リンク（"期限:slug"）。社内IPの無いインスタンスで出した /s/i/ を配ったURLのまま開く例外 */
@@ -101,6 +109,10 @@ export interface MyBriefsStackProps extends StackProps {
    * 'live' は画面が読む manifest.json を書く（正本を索引へ切り替えたあと）
    */
   readonly pageIndex?: 'shadow' | 'live';
+  /** アプリ管理（/apps/）を出すか。true のインスタンスだけ、AWS の状態を集める Lambda を作る */
+  readonly appsDashboard?: boolean;
+  /** アプリ管理が利用の数を数えるために読む、ほかのアプリの表（同じアカウント・リージョン） */
+  readonly appsReadTables?: string[];
   /** 再閲覧のお願い・質問の画面の文言（instance.json の authText：reshareExample・questionExample・contact） */
   readonly authText?: Record<string, string>;
   /**
@@ -127,7 +139,12 @@ export interface LegacyRedirect {
 }
 
 /** 転送してはいけない（このインスタンス自身が使う）パスの始まり。/s/ は署名で見分けるので許す */
-const RESERVED_PREFIXES = ['/pages/', '/public/', '/og/', '/auth/', '/api/', '/icons/', '/me/', '/u/', '/review/', '/memo/', '/switch/'];
+/** 社内限定カードの画像の版。正方形と LINE 用の横長のどちらを差し替えても変わる */
+const internalCardVersion = () => ['og-card-internal.jpg', 'og-card-internal-line.jpg']
+  .reduce((hash, name) => hash.update(readFileSync(path.join(__dirname, '..', 'assets', name))), createHash('sha256'))
+  .digest('hex').slice(0, 8);
+
+const RESERVED_PREFIXES = ['/pages/', '/public/', '/og/', '/auth/', '/api/', '/icons/', '/me/', '/u/', '/review/', '/memo/', '/apps/', '/switch/'];
 
 /** cdk.json の context.legacyRedirect を確かめる。不正なら synth を止める */
 export function validateLegacyRedirect(value: unknown): LegacyRedirect | undefined {
@@ -230,7 +247,7 @@ function networkName(label: string | undefined, wide: boolean): string {
   return `社内ネットワーク（${wide ? label.replaceAll('/', '／') : label}）`;
 }
 
-/** "198.51.100.0/23" → [開始, 終了] の 32bit 整数ペア */
+/** "203.0.113.0/24" → [開始, 終了] の 32bit 整数ペア */
 function cidrToRange(cidr: string): [number, number] {
   const [ip, prefixRaw] = cidr.split('/');
   const prefix = Number(prefixRaw ?? 32);
@@ -274,7 +291,7 @@ export class MyBriefsStack extends Stack {
       encryption: s3.BucketEncryption.S3_MANAGED,
       enforceSSL: true,
       objectOwnership: s3.ObjectOwnership.OBJECT_WRITER,
-      lifecycleRules: [{ expiration: Duration.days(90) }],
+      lifecycleRules: [{ expiration: Duration.days(props.accessLogRetentionDays ?? 90) }],
       removalPolicy: RemovalPolicy.RETAIN,
     });
 
@@ -450,6 +467,16 @@ export class MyBriefsStack extends Stack {
       { parameterName: props.sessionSigningParameterName },
     );
 
+    // 本人のログインの鍵。分けたインスタンスは別のパラメータから読む
+    const sessionKey = props.sessionKey ?? props.shareSigningKey;
+    const sessionParameterName = props.ownerSessionParameterName ?? props.sessionSigningParameterName;
+    const sessionParameter = props.ownerSessionParameterName
+      ? ssm.StringParameter.fromSecureStringParameterAttributes(this, 'OwnerSessionParameter', { parameterName: props.ownerSessionParameterName })
+      : sessionSigningParameter;
+    // 動いている Lambda は読んだ鍵を覚えているので、どちらかの鍵が変わったら入れ替える（値はハッシュの先頭8桁）
+    const signingKeyVersion = createHash('sha256')
+      .update(props.ownerSessionParameterName ? `${props.shareSigningKey}:${sessionKey}` : props.shareSigningKey).digest('hex').slice(0, 8);
+
     const authLogGroup = new logs.LogGroup(this, 'AuthLogGroup', {
       logGroupName: `/aws/lambda/${prefix}-auth`,
       retention: logs.RetentionDays.ONE_MONTH,
@@ -478,7 +505,8 @@ export class MyBriefsStack extends Stack {
         COGNITO_ORIGIN: cognitoOrigin,
         OWNER_EMAIL: props.ownerEmail,
         ...(props.personalEmail ? { PERSONAL_EMAIL: props.personalEmail } : {}),
-        SESSION_SIGNING_PARAMETER_NAME: props.sessionSigningParameterName,
+        SESSION_SIGNING_PARAMETER_NAME: sessionParameterName,
+        ...(props.ownerSessionParameterName ? { SHARE_SIGNING_PARAMETER_NAME: props.sessionSigningParameterName } : {}),
         USER_POOL_ID: userPool.userPoolId,
         REVIEW_TABLE_NAME: reviewTable.tableName,
         // 期限切れの共有URLの画面で、ページの題名を本文の <title> から読む（再閲覧リクエスト）
@@ -487,7 +515,7 @@ export class MyBriefsStack extends Stack {
         AUTH_TEXT: JSON.stringify(props.authText ?? {}),
         // 署名鍵を替えたら Lambda を入れ替える（動いている Lambda は SSM から読んだ鍵を覚えているので、
         // 設定が変わらないと古い鍵のまま検証し続ける）。入れているのは鍵そのものではなく、ハッシュの先頭8桁
-        SIGNING_KEY_VERSION: createHash('sha256').update(props.shareSigningKey).digest('hex').slice(0, 8),
+        SIGNING_KEY_VERSION: signingKeyVersion,
         // 替える前の鍵で署名した共有URLの「もう一度見たい」を受け付けるため（署名鍵を替えたインスタンスだけ）
         ...(props.legacyShareKey ? { LEGACY_SHARE_KEY: props.legacyShareKey } : {}),
       },
@@ -502,7 +530,8 @@ export class MyBriefsStack extends Stack {
     });
     ownerAuth.addToRolePolicy(new iam.PolicyStatement({
       actions: ['ssm:GetParameter'],
-      resources: [sessionSigningParameter.parameterArn],
+      resources: props.ownerSessionParameterName
+        ? [sessionParameter.parameterArn, sessionSigningParameter.parameterArn] : [sessionParameter.parameterArn],
     }));
     // 名簿（guests の members）と一致した人だけ、入口でパスワードなしのユーザーを作る。ログイン直後に本人のトークンで消す
     if (Object.values(props.guests ?? {}).some((g) => typeof g === 'object')) {
@@ -537,7 +566,7 @@ export class MyBriefsStack extends Stack {
       handler: 'handler',
       runtime: lambda.Runtime.NODEJS_22_X,
       architecture: lambda.Architecture.ARM_64,
-      memorySize: 256,
+      memorySize: props.nextShell ? 1024 : 256, // メモリに応じて CPU も増え、起動直後の鍵の読み込みが速くなる
       timeout: Duration.seconds(15),
       reservedConcurrentExecutions: 2,
       tracing: lambda.Tracing.ACTIVE,
@@ -548,12 +577,13 @@ export class MyBriefsStack extends Stack {
         ALT_ORIGINS: JSON.stringify(props.altOrigins ?? []),
         // 署名鍵を替えたら Lambda を入れ替える（動いている Lambda は SSM から読んだ鍵を覚えているので、
         // 設定が変わらないと古い鍵のまま検証し続ける）。入れているのは鍵そのものではなく、ハッシュの先頭8桁
-        SIGNING_KEY_VERSION: createHash('sha256').update(props.shareSigningKey).digest('hex').slice(0, 8),
+        SIGNING_KEY_VERSION: signingKeyVersion,
         // 閲覧面のページの上のバーが、表示設定（スター・既読）だけを別オリジンから保存できるようにする
         ...(contentOrigin ? { CONTENT_ORIGIN: contentOrigin } : {}),
         REVIEW_TABLE_NAME: reviewTable.tableName,
-        SESSION_SIGNING_PARAMETER_NAME: props.sessionSigningParameterName,
+        SESSION_SIGNING_PARAMETER_NAME: sessionParameterName,
         UPLOAD_BUCKET_NAME: uploadBucket.bucketName,
+        ...(props.appsDashboard ? { APPS_DASHBOARD: '1' } : {}),
       },
       bundling: {
         bundleAwsSDK: true,
@@ -580,7 +610,7 @@ export class MyBriefsStack extends Stack {
     }));
     reviewApi.addToRolePolicy(new iam.PolicyStatement({
       actions: ['ssm:GetParameter'],
-      resources: [sessionSigningParameter.parameterArn],
+      resources: [sessionParameter.parameterArn],
     }));
 
     const authUrl = ownerAuth.addFunctionUrl({
@@ -601,6 +631,7 @@ export class MyBriefsStack extends Stack {
       'utf8',
     )
       .replaceAll('__SHARE_KEY__', props.shareSigningKey)
+      .replaceAll('__SESSION_KEY__', sessionKey)
       .replaceAll('__OLD_SHARE_KEY__', props.legacyShareKey ?? '')
       .replaceAll('__OLD_SHARE_UNTIL__', String(props.legacyShareKeyUntil ?? 0))
       .replaceAll('__RANGES__', JSON.stringify(ranges))
@@ -619,10 +650,7 @@ export class MyBriefsStack extends Stack {
       // Slack が古い画像を出し続ける（2026-09-25、1行化した画像が2行のまま出た）。
       .replaceAll(
         '__OG_INTERNAL_VER__',
-        createHash('sha256')
-          .update(readFileSync(path.join(__dirname, '..', 'assets', 'og-card-internal.jpg')))
-          .digest('hex')
-          .slice(0, 8),
+        internalCardVersion(),
       );
 
     // 旧ドメインへの転送は、設定したインスタンスだけ関所の前に挟む（無ければコードは変わらない）
@@ -635,6 +663,7 @@ export class MyBriefsStack extends Stack {
     // 「常に 403」という分かりにくい形でしか表面化しないのでここで落とす。
     if (
       authSource.includes('__SHARE_KEY__') ||
+      authSource.includes('__SESSION_KEY__') ||
       authSource.includes('__OLD_SHARE_') ||
       authSource.includes('__RANGES__') ||
       authSource.includes('__OPEN_INTERNAL_SHARES__') ||
@@ -652,7 +681,10 @@ export class MyBriefsStack extends Stack {
     // 足した時点で 10,330 バイトになり、CIDR を入れる前から上限割れした）。
     // ソースのコメントは運用の知見なので削らず、デプロイするコードだけ minify する。
     // 文字列の中に "//" を含む URL があるので、正規表現でコメントを剥がしてはいけない。
-    const functionCode = compressEdgeFunction(authSource, 'functions/auth.js');
+    // 鍵を分けていないインスタンスは、同じ値を2回持たず共有URLの鍵の変数を使う（関数の大きさの上限に近いため）
+    const keyedSource = props.ownerSessionParameterName ? authSource
+      : authSource.replace(/^var SESSION_KEY = .*\n/m, '').replaceAll('SESSION_KEY', 'SHARE_KEY');
+    const functionCode = compressEdgeFunction(keyedSource, 'functions/auth.js');
 
     // ページの持ち主の対応表。キーは slug、値 'me' が個人アドレスの一覧のページ。
     // URL は仕事も個人も同じ /pages/<slug>/ で、関所がこの表を引いて通す相手を決める。
@@ -670,12 +702,37 @@ export class MyBriefsStack extends Stack {
     });
 
     // ── レスポンスヘッダー（検索除外・キャッシュ抑止・基本のセキュリティ） ──
-    const responseHeadersPolicy = new cloudfront.ResponseHeadersPolicy(
+    // 画面とページは「保存してよいが、使う前に毎回変わっていないか聞く」。変わっていなければ中身を送らずに済み（304）、
+    // ブラウザの「戻る」で読み直さずに前の画面へ戻れる。CloudFront には残さない（TTL 0）
+    const pageCacheControl = props.nextShell ? 'private, no-cache' : 'no-store, max-age=0';
+    // 管理面の画面が通信・読み込みできる先。画面のスクリプトは HTML に直接書いてあるので 'unsafe-inline' は残るが、
+    // 読んだ内容を知らない相手へ送る経路と、知らない先のスクリプトの読み込みは止まる
+    const uploadOrigins = [`https://${uploadBucket.bucketRegionalDomainName}`, `https://${uploadBucket.bucketDomainName}`].join(' ');
+    const adminCsp = [
+      "default-src 'none'",
+      "script-src 'self' 'unsafe-inline'",
+      "style-src 'self' 'unsafe-inline'",
+      `img-src 'self' data: blob: ${uploadOrigins}`,
+      "font-src 'self' data:",
+      "media-src 'self' data: blob:",
+      `connect-src 'self' ${uploadOrigins}${contentOrigin ? ` ${contentOrigin}` : ''}`,
+      `frame-src 'self'${contentOrigin ? ` ${contentOrigin}` : ''}`,
+      "worker-src 'self'",
+      "manifest-src 'self'",
+      "form-action 'self'",
+      "base-uri 'none'",
+      "object-src 'none'",
+      "frame-ancestors 'self'",
+    ].join('; ');
+    const adminHeaders = (id: string, cacheControl: string) => new cloudfront.ResponseHeadersPolicy(
       this,
-      'ResponseHeadersPolicy',
+      id,
       {
         comment: 'my-briefs: noindex + no-store + security headers',
         securityHeadersBehavior: {
+          // ページを別のホストへ分けたインスタンスだけ（分けていないと、同じ制限がページにもかかる）
+          ...(props.nextShell && contentOrigin
+            ? { contentSecurityPolicy: { contentSecurityPolicy: adminCsp, override: true } } : {}),
           contentTypeOptions: { override: true },
           frameOptions: {
             // シェルが同一オリジンの iframe で各ページを表示するため SAMEORIGIN
@@ -706,11 +763,14 @@ export class MyBriefsStack extends Stack {
               value: 'noindex, nofollow, noarchive',
               override: true,
             },
-            { header: 'Cache-Control', value: 'no-store, max-age=0', override: true },
+            { header: 'Cache-Control', value: cacheControl, override: true },
           ],
         },
       },
     );
+    const responseHeadersPolicy = adminHeaders('ResponseHeadersPolicy', pageCacheControl);
+    // ログインと API の応答は、今までどおりどこにも残さない
+    const privateHeadersPolicy = props.nextShell ? adminHeaders('PrivateResponseHeadersPolicy', 'no-store, max-age=0') : responseHeadersPolicy;
 
     // ── プレビュー画像（/og/*）だけ別扱い ──
     //
@@ -819,7 +879,7 @@ export class MyBriefsStack extends Stack {
           cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
           originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
           compress: true,
-          responseHeadersPolicy,
+          responseHeadersPolicy: privateHeadersPolicy,
         },
         'api/*': {
           origin: reviewOrigin,
@@ -828,12 +888,12 @@ export class MyBriefsStack extends Stack {
           cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
           originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
           compress: true,
-          responseHeadersPolicy,
+          responseHeadersPolicy: privateHeadersPolicy,
         },
       },
       // 日本から見るので PriceClass 200（100 には日本のエッジが含まれない）
       priceClass: cloudfront.PriceClass.PRICE_CLASS_200,
-      httpVersion: cloudfront.HttpVersion.HTTP2_AND_3,
+      httpVersion: cloudfront.HttpVersion.HTTP2, // HTTP/3 は出さない。VPN越しでは画面の移動が長く終わらないことがあるため
       minimumProtocolVersion: cloudfront.SecurityPolicyProtocol.TLS_V1_2_2021,
       enableLogging: true,
       logBucket,
@@ -865,11 +925,11 @@ export class MyBriefsStack extends Stack {
         .replaceAll('__NETWORK_NAME__', networkName(props.networkLabel, false))
         .replaceAll(
           '__OG_INTERNAL_VER__',
-          createHash('sha256')
-            .update(readFileSync(path.join(__dirname, '..', 'assets', 'og-card-internal.jpg')))
-            .digest('hex')
-            .slice(0, 8),
+          internalCardVersion(),
         );
+      if (props.ownerSessionParameterName && !props.signedViews) {
+        throw new Error('ownerSessionParameterName は signedViews と一緒に使ってください（閲覧面の関数は共有URLの鍵しか持ちません）');
+      }
       if (/__[A-Z][A-Z_]+__/.test(contentTemplate)) {
         throw new Error('functions/content.js のプレースホルダを置換できませんでした');
       }
@@ -901,7 +961,7 @@ export class MyBriefsStack extends Stack {
         "base-uri 'none'",
         `frame-ancestors ${frameAncestors}`,
       ].join('; ');
-      const contentResponseHeadersPolicy = new cloudfront.ResponseHeadersPolicy(this, 'ContentResponseHeadersPolicy', {
+      const contentHeaders = (id: string, cacheControl: string) => new cloudfront.ResponseHeadersPolicy(this, id, {
         comment: 'my-briefs content: pages on a separate host (noindex + no-store + CSP)',
         securityHeadersBehavior: {
           contentSecurityPolicy: { contentSecurityPolicy: contentCsp, override: true },
@@ -920,10 +980,11 @@ export class MyBriefsStack extends Stack {
         customHeadersBehavior: {
           customHeaders: [
             { header: 'X-Robots-Tag', value: 'noindex, nofollow, noarchive', override: true },
-            { header: 'Cache-Control', value: 'no-store, max-age=0', override: true },
+            { header: 'Cache-Control', value: cacheControl, override: true },
           ],
         },
       });
+      const contentResponseHeadersPolicy = contentHeaders('ContentResponseHeadersPolicy', pageCacheControl);
 
       // オリジンは管理面と分けて作る（同じものを2つの配信へ渡すと、既存の配信のオリジンの通し番号がずれる）
       const contentSiteOrigin = origins.S3BucketOrigin.withOriginAccessControl(siteBucket);
@@ -969,24 +1030,24 @@ export class MyBriefsStack extends Stack {
           handler: 'handler',
           runtime: lambda.Runtime.NODEJS_22_X,
           architecture: lambda.Architecture.ARM_64,
-          memorySize: 256,
+          memorySize: props.nextShell ? 1024 : 256, // メモリに応じて CPU も増え、起動直後の鍵の読み込みが速くなる
           timeout: Duration.seconds(10),
           loggingFormat: lambda.LoggingFormat.JSON,
           logGroup: handoffLogGroup,
           environment: {
             ADMIN_ORIGIN: appOrigin,
             CONTENT_ORIGIN: contentOrigin,
-            SESSION_SIGNING_PARAMETER_NAME: props.sessionSigningParameterName,
+            SESSION_SIGNING_PARAMETER_NAME: sessionParameterName,
             VIEW_SIGNING_PARAMETER_NAME: props.signedViews.privateKeyParameterName,
             VIEW_KEY_PAIR_ID: viewKey.publicKeyId,
             // 署名鍵を替えたら Lambda を入れ替える（読んだ鍵を覚えているため。入れるのはハッシュの先頭8桁）
-            SIGNING_KEY_VERSION: createHash('sha256').update(props.shareSigningKey).digest('hex').slice(0, 8),
+            SIGNING_KEY_VERSION: signingKeyVersion,
           },
           bundling: { bundleAwsSDK: true, minify: true, sourceMap: false, target: 'node22' },
         });
         handoffFn.addToRolePolicy(new iam.PolicyStatement({
           actions: ['ssm:GetParameter'],
-          resources: [sessionSigningParameter.parameterArn, viewPrivateKeyParameter.parameterArn],
+          resources: [sessionParameter.parameterArn, viewPrivateKeyParameter.parameterArn],
         }));
         viewHandoff = handoffFn;
         const handoffOrigin = origins.FunctionUrlOrigin.withOriginAccessControl(
@@ -998,7 +1059,8 @@ export class MyBriefsStack extends Stack {
           allowedMethods: cloudfront.AllowedMethods.ALLOW_GET_HEAD,
           cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
           originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
-          responseHeadersPolicy: contentResponseHeadersPolicy,
+          responseHeadersPolicy: props.nextShell
+            ? contentHeaders('HandoffResponseHeadersPolicy', 'no-store, max-age=0') : contentResponseHeadersPolicy,
         };
         const open: cloudfront.BehaviorOptions = {
           origin: contentSiteOrigin,
@@ -1052,7 +1114,7 @@ export class MyBriefsStack extends Stack {
           },
         },
         priceClass: cloudfront.PriceClass.PRICE_CLASS_200,
-        httpVersion: cloudfront.HttpVersion.HTTP2_AND_3,
+        httpVersion: cloudfront.HttpVersion.HTTP2, // HTTP/3 は出さない。VPN越しでは画面の移動が長く終わらないことがあるため
         minimumProtocolVersion: cloudfront.SecurityPolicyProtocol.TLS_V1_2_2021,
         enableLogging: true,
         logBucket,
@@ -1144,6 +1206,7 @@ export class MyBriefsStack extends Stack {
           PAGE_INDEX_TABLE_NAME: pageIndexTable.tableName,
           SITE_BUCKET_NAME: siteBucket.bucketName,
           VIEW_PREFIX: viewPrefix,
+          ...(props.nextShell ? { COMPACT_LIST: '1' } : {}),
         },
         bundling: { bundleAwsSDK: true, minify: true, sourceMap: false, target: 'node22' },
       });
@@ -1169,6 +1232,61 @@ export class MyBriefsStack extends Stack {
         targets: [new eventsTargets.LambdaFunction(indexView)],
       });
       new CfnOutput(this, 'PageIndexTableName', { value: pageIndexTable.tableName });
+    }
+
+    // ── アプリ管理（書いたインスタンスだけ）。AWS の状態を集めて、インボックスと同じ表へ写す ──
+    if (props.appsDashboard) {
+      const appsCollectorLogGroup = new logs.LogGroup(this, 'AppsCollectorLogGroup', {
+        logGroupName: `/aws/lambda/${prefix}-apps-collector`,
+        retention: logs.RetentionDays.ONE_MONTH,
+        removalPolicy: RemovalPolicy.DESTROY,
+      });
+      const appsCollector = new lambdaNodejs.NodejsFunction(this, 'AppsCollector', {
+        functionName: `${prefix}-apps-collector`,
+        entry: path.join(__dirname, '..', 'functions', 'apps-collector.mjs'),
+        projectRoot: ENGINE_ROOT,
+        depsLockFilePath: path.join(ENGINE_ROOT, 'package-lock.json'),
+        handler: 'handler',
+        runtime: lambda.Runtime.NODEJS_22_X,
+        architecture: lambda.Architecture.ARM_64,
+        memorySize: 512,
+        timeout: Duration.seconds(60),
+        // 次の回が5分後に来るので、失敗をその場で繰り返さない
+        retryAttempts: 0,
+        loggingFormat: lambda.LoggingFormat.JSON,
+        logGroup: appsCollectorLogGroup,
+        environment: { REVIEW_TABLE_NAME: reviewTable.tableName, PAGE_INDEX_TABLE_NAME: `${prefix}-page-index` },
+        bundling: { bundleAwsSDK: true, minify: true, sourceMap: false, target: 'node22' },
+      });
+      // 書けるのは pk が APPS の行だけ（同じ表にインボックスと端末の登録がある）
+      appsCollector.addToRolePolicy(new iam.PolicyStatement({
+        actions: ['dynamodb:GetItem', 'dynamodb:PutItem'],
+        resources: [reviewTable.tableArn],
+        conditions: { 'ForAllValues:StringEquals': { 'dynamodb:LeadingKeys': ['APPS'] } },
+      }));
+      // どれも読み取りだけ。リソースを絞れないアクションなので * にする
+      appsCollector.addToRolePolicy(new iam.PolicyStatement({
+        actions: ['cloudwatch:DescribeAlarms', 'cloudwatch:GetMetricData', 'ce:GetCostAndUsage'],
+        resources: ['*'],
+      }));
+      // 利用の数（ページ・画像）は表を数える。読めるのは日付と種類の列だけに絞る
+      appsCollector.addToRolePolicy(new iam.PolicyStatement({
+        actions: ['dynamodb:Scan'],
+        resources: [`${prefix}-page-index`, ...(props.appsReadTables ?? [])].map((name) => this.formatArn({ service: 'dynamodb', resource: 'table', resourceName: name })),
+        conditions: {
+          'ForAllValues:StringEquals': { 'dynamodb:Attributes': ['pk', 'kind', 'date', 'd', 's', 'e', 't', 'o', 'ua'] },
+          StringEqualsIfExists: { 'dynamodb:Select': 'SPECIFIC_ATTRIBUTES' },
+        },
+      }));
+      const collectOn = (id: string, schedule: events.Schedule, run: string[]) => new events.Rule(this, id, {
+        schedule,
+        targets: [new eventsTargets.LambdaFunction(appsCollector, { event: events.RuleTargetInput.fromObject({ run }) })],
+      });
+      collectOn('AppsCollectOften', events.Schedule.rate(Duration.minutes(5)), ['alarms', 'http']);
+      collectOn('AppsCollectHourly', events.Schedule.cron({ minute: '7' }), ['metrics']);
+      collectOn('AppsCollectCounts', events.Schedule.rate(Duration.minutes(15)), ['counts']);
+      // 毎日 9:12 JST
+      collectOn('AppsCollectDaily', events.Schedule.cron({ minute: '12', hour: '0' }), ['cost']);
     }
 
     new CfnOutput(this, 'BucketName', { value: siteBucket.bucketName });

@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { loadAuthFunction } from './load-auth-function.mjs';
 
 import { parseMetaTags } from './check-og.mjs';
+import { jpegSize } from './jpeg-size.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -48,7 +49,23 @@ assert.match(build, /twitter:card" content="summary"/, 'twitter:card が summary
 // 判断の理由をコメントで残してあるので、この検査はコードだけに当てる。
 const buildCode = build.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/[^\n]*/gm, '');
 assert.ok(!/summary_large_image/.test(buildCode), 'large_image にすると横長の大きなカードになります');
-assert.match(build, /OG_IMAGE_SIZE = \{ width: 600, height: 600 \}/, 'カード画像が正方形ではありません');
+// 寸法は画像から読む。固定値で書くと、画像の形が違うインスタンスでタグと実物がずれる
+assert.match(buildCode, /jpegSize\(readFileSync\(ogCardSource\('og-card\.jpg'\)\)\)/, 'og:image の寸法を画像から読んでいません');
+assert.deepEqual(jpegSize(readFileSync(path.join(ROOT, 'assets', 'og-card.jpg'))), { width: 600, height: 600 });
+// LINE 用は横長（正方形だと左右がグレーになる）。個人用の差し替え画像は、無い環境（公開版の clone など）では見ない
+const icons = path.join(ROOT, '..', 'html-share', 'icons');
+for (const [file, size] of [
+  [path.join(ROOT, 'assets', 'og-card-line.jpg'), { width: 1200, height: 630 }],
+  [path.join(ROOT, 'assets', 'og-card-internal-line.jpg'), { width: 1200, height: 630 }],
+  [path.join(icons, 'og-card.jpg'), { width: 600, height: 600 }],
+  [path.join(icons, 'og-card-line.jpg'), { width: 1200, height: 630 }],
+]) {
+  if (file.startsWith(icons) && !existsSync(icons)) continue;
+  assert.deepEqual(jpegSize(readFileSync(file)), size, `${file} の寸法が違います`);
+}
+for (const name of ['card-line.jpg', 'internal-line.jpg']) {
+  assert.ok(build.includes(`path.join(SITE, 'og', '${name}')`), `LINE 用の ${name} を site/og/ へ配っていません（LINE で画像が 403 になります）`);
+}
 // og:url は書かない。期限付きURLと固定公開URLで同じHTMLを配るため、
 // どちらかを正規URLとして名乗らせるとカードのリンク先が貼ったURLとズレる。
 assert.ok(!/content="og:url"|property="og:url"/.test(build), 'og:url を書いてはいけません');
@@ -91,7 +108,7 @@ assert.ok(
 
 // ── ⑧ CloudFront Function が robots.txt を素通しする ──
 const shareKey = 'test-share-signing-key';
-const handler = loadAuthFunction({ shareKey, ranges: [[3_325_256_768, 3_325_256_768]] });
+const handler = loadAuthFunction({ shareKey, ranges: [[3_405_803_786, 3_405_803_786]] });
 const robots = await handler({
   viewer: { ip: '203.0.113.9' },
   request: { uri: '/robots.txt', cookies: {}, querystring: {}, headers: {}, method: 'GET' },

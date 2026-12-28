@@ -11,10 +11,35 @@ import path from 'node:path';
 
 export const VIEW_DIRS = ['', 'me'];
 
-/** manifest オブジェクトから、画面用の2つの JSON 文字列を作る */
-export function manifestViews(manifest) {
+/**
+ * 一覧を軽くする。全行で繰り返すテーマ名は streams の表へ1回だけ書き、他の項目から決まる値と null は省く。
+ * 戻すのは画面側（shell/index.html の expandList）。決め方を変えるときは両方を直す
+ */
+export function compactPages(pages) {
+  const streams = {};
+  const rows = pages.map((page) => {
+    const row = { ...page };
+    if (page.stream && (page.streamLabel != null || page.streamChip != null)) {
+      const names = { label: page.streamLabel ?? null, chip: page.streamChip ?? null };
+      streams[page.stream] ??= names;
+      if (JSON.stringify(streams[page.stream]) === JSON.stringify(names)) {
+        delete row.streamLabel;
+        delete row.streamChip;
+      }
+    }
+    if (page.href === `pages/${page.slug}/index.html`) delete row.href;
+    if (page.stream && page.repository === String(page.source).split('/')[0]) delete row.repository;
+    if (page.sharedHref == null) delete row.sharedHref;
+    if (page.shareMode == null) delete row.shareMode;
+    return row;
+  });
+  return { streams, pages: rows };
+}
+
+/** manifest オブジェクトから、画面用の2つの JSON 文字列を作る。compact は軽い形の一覧 */
+export function manifestViews(manifest, { compact = false } = {}) {
   const { archived = [], ...rest } = manifest;
-  const list = { ...rest, archivedCount: archived.length };
+  const list = { ...rest, ...(compact ? compactPages(rest.pages ?? []) : {}), archivedCount: archived.length };
   // archive.json は generatedAt を持たない。中身が変わらなければファイルも変わらず、送り直しも起きない
   const archive = { account: manifest.account, archived };
   return {
@@ -30,11 +55,11 @@ const writeIfChanged = (dest, text) => {
 };
 
 /** site/ と site/me/ の manifest.json から list.json・archive.json を書く。write は差し替え可（build の出力管理） */
-export function writeManifestViews(siteDir, write = writeIfChanged) {
+export function writeManifestViews(siteDir, write = writeIfChanged, options = {}) {
   for (const dir of VIEW_DIRS) {
     const file = path.join(siteDir, dir, 'manifest.json');
     if (!existsSync(file)) continue;
-    const views = manifestViews(JSON.parse(readFileSync(file, 'utf8')));
+    const views = manifestViews(JSON.parse(readFileSync(file, 'utf8')), options);
     write(path.join(siteDir, dir, 'list.json'), views.list);
     write(path.join(siteDir, dir, 'archive.json'), views.archive);
   }

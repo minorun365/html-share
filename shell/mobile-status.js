@@ -8,7 +8,13 @@
   // インボックス（shell/review.html）の --safe-top と同じ値。
   // ページごとの theme-color を尊重していた頃は、トップ #0a4695 → 個別ページ #0e0d6a と
   // 画面を移った瞬間に Dynamic Island の色が変わって継ぎはぎに見えた。
-  const safeTop = '#0a4695';
+  // ただし、ホーム画面アプリの一覧が枠で開いたときは、時計の行が一覧の theme-color（淡い色）で塗られ、
+  // 開いたあとに theme-color を替えても変わらない（iOS 27.2 で確認）。濃い青を接するとスパッと切れて見えるので、
+  // 上端をその色から始め、固定した面で本文へなだらかにつなぐ
+  const framed = window.self !== window.top;
+  const safeTop = framed
+    ? document.querySelector('meta[name="theme-color"]')?.content || '#ffffff'
+    : '#0a4695';
   const rootStyle = getComputedStyle(document.documentElement);
   // theme-color は build.mjs がビルド時に同じ値へ揃えている。
   // ここでJSから書き換えない（PWAは追加時点のHTMLの値を使うので実行時では間に合わない）。
@@ -54,13 +60,13 @@
   // Safari 26は、画面上端に接する実際のfixed面の色をシステム領域へ延長する。
   // 最小限の実要素を接点にして本文を覆わず、ヒーロー側だけを同色から元の背景へなだらかにつなぐ。
   const safeAreaSurface = document.createElement('div');
-  safeAreaSurface.className = 'mybriefs-safe-area-surface';
+  safeAreaSurface.className = `mybriefs-safe-area-surface${framed ? ' framed' : ''}`;
   safeAreaSurface.setAttribute('aria-hidden', 'true');
   document.body.append(safeAreaSurface);
   if (hero && heroStyle && heroStyle.backgroundImage !== 'none') {
     hero.classList.add('mybriefs-safe-area-hero');
     hero.style.setProperty('--mybriefs-original-hero-padding-top', heroStyle.paddingTop);
-    hero.style.backgroundImage = `linear-gradient(to bottom, ${safeTop} 0, color-mix(in srgb, ${safeTop} 74%, transparent) 3rem, transparent 7rem), ${heroStyle.backgroundImage}`;
+    if (!framed) hero.style.backgroundImage = `linear-gradient(to bottom, ${safeTop} 0, color-mix(in srgb, ${safeTop} 74%, transparent) 3rem, transparent 7rem), ${heroStyle.backgroundImage}`;
   }
   const style = document.createElement('style');
   style.textContent = `
@@ -96,6 +102,10 @@
         pointer-events: none;
       }
       .mybriefs-safe-area-surface[hidden] { display: none; }
+      .mybriefs-safe-area-surface.framed {
+        height: 3.5rem;
+        background: linear-gradient(var(--mybriefs-safe-top) .5rem, color-mix(in srgb, var(--mybriefs-safe-top) 45%, transparent) 2rem, transparent);
+      }
       /* 浮いている操作ボタンの下端は safe-area + 0.5rem(top) + 2.75rem(高さ) = safe + 3.25rem。
          見出しがそこへ潜らない「最低ライン」を保証する。
          足し算にすると、元から余白のあるページでおでこだけ間延びする（2026-08-13 に実機で発覚）。
@@ -113,6 +123,7 @@
 
   function syncDocumentBackground() {
     document.documentElement.style.setProperty('--mybriefs-hero-end', `${heroEnd()}px`);
+    if (framed) return;   // 枠の中では、スクロールしても上端のつなぎを出したままにする
     const surfaceHeight = safeAreaSurface.getBoundingClientRect().height;
     safeAreaSurface.style.backgroundColor = safeTop;
     safeAreaSurface.hidden = hero

@@ -31,6 +31,21 @@ export async function signingKey() {
   return signingKeyPromise;
 }
 
+let shareKeyPromise;
+/** 共有URLの署名鍵。ログインの鍵と分けたインスタンスだけ別のパラメータにある */
+async function shareKey() {
+  const name = process.env.SHARE_SIGNING_PARAMETER_NAME;
+  if (!name) return signingKey();
+  shareKeyPromise ??= ssm.send(new GetParameterCommand({ Name: name, WithDecryption: true }))
+    .then((result) => {
+      const value = result.Parameter?.Value?.trim();
+      if (!value) throw new Error('Share signing key is empty');
+      return value;
+    })
+    .catch((error) => { shareKeyPromise = undefined; throw error; });
+  return shareKeyPromise;
+}
+
 function hmac(key, value) {
   return createHmac('sha256', key).update(value).digest('hex');
 }
@@ -677,7 +692,7 @@ export function buildReshareItem({ token, title, comment, existing, appOrigin, n
     title: S(`[再閲覧リクエスト] ${title}${count > 1 ? `（${count}件）` : ''}`),
     question: S(question),
     context: S(`${scope}で共有していたURLです。期限は ${jstLabel(token.expiresAt, true)} に切れました。\n${appOrigin}/pages/${token.slug}/`),
-    recommendation: S('承認すると、配ったURLのまま今日から30日開けるようにします。日数を変えたい・新しいURLで渡したいときはコメントで伝えてください。'),
+    recommendation: S('承認すると、配ったURLのまま今日から90日開けるようにします。日数を変えたい・新しいURLで渡したいときはコメントで伝えてください。'),
     reshareSlug: S(token.slug), reshareMode: S(token.mode), reshareExpires: S(token.expiresAt), count: { N: String(count) },
     status: S('waiting'),
     createdAt: S(waiting ? (existing.createdAt?.S ?? iso) : iso), updatedAt: S(iso),
@@ -746,7 +761,7 @@ async function pageTitle(slug) {
 
 async function reshare(event) {
   const method = event.requestContext?.http?.method ?? 'GET';
-  const key = await signingKey();
+  const key = await shareKey();
   if (method === 'GET') {
     const value = String(event.queryStringParameters?.u ?? '');
     const token = parseReshareToken(value, key);

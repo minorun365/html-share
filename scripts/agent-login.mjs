@@ -5,15 +5,14 @@
 //
 // 出したURLをブラウザで開くと、閲覧面（pages.…）の署名付き Cookie（8時間・全ページ）が付き、そのページへ送られる。
 // 管理面の関所（functions/view-bridge.js）が本人確認のあとに作るURLと同じ形・同じ署名で、
-// 署名の鍵は SSM（cdk.json の context.sessionSigningParameterName）から publish と同じ AWS の権限で読む。
+// 署名の鍵は SSM（cdk.json の context.ownerSessionParameterName、無ければ sessionSigningParameterName）から publish と同じ AWS の権限で読む。
 // パスキーのログインが切れていても、AWS のログインが生きていればエージェントが自分でログインを取り直せる。
 //
 // 鍵はこのプロセスのメモリの中だけで使い、画面・ファイル・ログへ出さない。
 // 出すURLは管理面と同じ60秒で切れ、閲覧面の IP 制限もそのまま通る（期限切れのURLは管理面のログインへ戻るだけ）。
 import { createHmac } from 'node:crypto';
 import { GetParameterCommand, SSMClient } from '@aws-sdk/client-ssm';
-import { existsSync, readFileSync } from 'node:fs';
-import { awsProfile, awsRegion, instanceConfig, instancePath } from './instance.mjs';
+import { awsProfile, awsRegion, instanceConfig, sessionParameterName } from './instance.mjs';
 
 /** 管理面の view-bridge.js の HANDOFF_SECONDS と同じ */
 export const AGENT_HANDOFF_SECONDS = 60;
@@ -51,9 +50,7 @@ async function main() {
     console.error('❌ このインスタンスは閲覧面を分けていません（cdk.json の context.contentDomainName が無い）。');
     process.exit(1);
   }
-  const cdkFile = instancePath('cdk.json');
-  const context = existsSync(cdkFile) ? JSON.parse(readFileSync(cdkFile, 'utf8')).context ?? {} : {};
-  const parameterName = context.sessionSigningParameterName;
+  const parameterName = sessionParameterName();
   if (!parameterName) {
     console.error('❌ cdk.json の context.sessionSigningParameterName がありません。');
     process.exit(1);

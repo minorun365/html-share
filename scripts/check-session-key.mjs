@@ -8,19 +8,19 @@
 //   node check-session-key.mjs      照合だけ。違えば exit 1
 // 鍵の値は表示しない。比べるのは SHA-256 の一致だけ。
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { awsProfile, awsRegion, instancePath, readSigningKey } from './instance.mjs';
+import { awsProfile, awsRegion, instancePath, readSessionKey, sessionParameterName } from './instance.mjs';
 
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 
 export function checkSessionKey() {
-  const name = JSON.parse(readFileSync(instancePath('cdk.json'), 'utf8')).context?.sessionSigningParameterName;
+  const name = sessionParameterName();
   if (!name) return { ok: true, note: 'sessionSigningParameterName が無いので照合しません' };
   // 関所が確かめる鍵は署名鍵（.signing-key があればそれ、無ければ .share-salt）
-  const salt = readSigningKey(instancePath('.'));
+  const salt = readSessionKey(instancePath('.'));
   if (!salt) return { ok: true, note: '.share-salt がまだ無いので照合しません（初回の deploy で作られる）' };
-  const keyFile = existsSync(instancePath('.signing-key')) ? '.signing-key' : '.share-salt';
+  const keyFile = existsSync(instancePath('.session-key')) ? '.session-key' : existsSync(instancePath('.signing-key')) ? '.signing-key' : '.share-salt';
   const r = spawnSync('aws', ['ssm', 'get-parameter', '--name', name, '--with-decryption',
     '--query', 'Parameter.Value', '--output', 'text', '--profile', awsProfile(), '--region', awsRegion()],
   { encoding: 'utf8' });

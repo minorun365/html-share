@@ -122,6 +122,7 @@ export function gate({ label = '関所の図', lanes, legend = ['危ない操作
 
 // ── 時間軸：いつ何をするか ──
 // { phases:[{label, items:[...]}] }（2〜4段。先頭の段を濃く塗る）
+// items は1件ごとに行頭の点が付く。1つの文を改行の代わりに2件へ分けず、長ければ短い言葉にして1件で渡す
 export function timeline({ label = '時間軸の図', phases, caption }) {
   const n = phases.length;
   const colW = 820 / n;

@@ -35,6 +35,7 @@ export function argsForEntry(entry) {
   else if (entry.share === 'public') args.push('--share', 'public');
   if (entry.until) args.push('--until', String(entry.until));
   if (entry.keep) args.push('--keep', String(entry.keep));
+  if (entry.movedFrom) args.push('--moved-from', String(entry.movedFrom));
   return args;
 }
 
@@ -64,18 +65,50 @@ export function buildSkips(ledger, base) {
 
 /**
  * --only のページ1件の載せ方を決める。索引にあれば今の設定のまま、無ければ台帳の行の値で載せる
- * @returns {{ rel: string, args: string[], why: 'changed'|'new' } | null}
+ * @returns {{ rel: string, args: string[], why: 'changed'|'new'|'moved' } | null}
  */
 export function planOnly({ rel, items, ledgerEntries }) {
   if (items.some((item) => item.kind === 'page' && item.source === rel && !item.removed)) return { rel, args: [], why: 'changed' };
   const entry = ledgerEntries.find((e) => (typeof e === 'string' ? e : e?.path) === rel);
   if (!entry) return null;
+  if (entry.movedFrom && items.some((item) => item.kind === 'page' && item.source === entry.movedFrom && !item.removed)) {
+    return { rel, args: ['--moved-from', String(entry.movedFrom)], why: 'moved' };
+  }
   return { rel, args: typeof entry === 'object' ? argsForEntry(entry) : [], why: 'new' };
 }
 
 /**
+ * 台帳の行に共有（share・until）が書いてあるのに、索引の同じページが共有されていない行を返す。
+ * live の publish は台帳の share を「索引に無いページ」にしか使わないので、載せたあとで台帳へ share を書き足しても
+ * 共有は始まらない。
+ * 共有を始めるのは見える範囲を広げる操作なので、ここでは自動で反映せず、打つコマンドを知らせるだけにする。
+ * @returns {{ rel: string, share: 'internal'|'public', until: string|null, keep: string|null }[]}
+ */
+export function ledgerShareDrift({ items, ledgerEntries, today }) {
+  const bySource = new Map();
+  for (const item of items) if (item.kind === 'page' && item.source && !item.removed) bySource.set(item.source, item);
+  const drift = [];
+  for (const entry of ledgerEntries) {
+    if (typeof entry !== 'object' || !entry?.path) continue;
+    const share = entry.share === true || entry.share === 'internal' ? 'internal' : entry.share === 'public' ? 'public' : null;
+    if (!share) continue;
+    const until = entry.until ? String(entry.until) : null;
+    const keep = entry.keep ? String(entry.keep) : null;
+    // 期限も見直し日も無い行は build でも共有されない。期限切れの行は共有を始めない
+    if (!until && !keep) continue;
+    if (until && until < today) continue;
+    const item = bySource.get(entry.path);
+    if (!item) continue; // 索引に無いページは planLivePublish が台帳の値で載せる
+    if (entry.slug && item.slug && String(entry.slug) !== item.slug) continue;
+    if (item.shareMode === share) continue;
+    drift.push({ rel: entry.path, share, until, keep });
+  }
+  return drift;
+}
+
+/**
  * 載せ直すページを決める（ファイルを読む部分は引数で渡す。テストのため）
- * @returns {{ rel: string, args: string[], why: 'changed'|'new' }[]}
+ * @returns {{ rel: string, args: string[], why: 'changed'|'new'|'moved' }[]}
  */
 export function planLivePublish({ items, ledgerEntries, mtimeOf, skipEntry = () => false }) {
   const bySource = new Map();
@@ -95,6 +128,13 @@ export function planLivePublish({ items, ledgerEntries, mtimeOf, skipEntry = () 
     if (mtimeOf(rel) === null) continue;
     // build が作らない行（account: me・別の共有くんの正本・contentRoots の外）は、索引にも載せない
     if (skipEntry(entry)) continue;
+    // ファイルを移した行（movedFrom）は、索引にある旧パスのページをそのまま引き継ぐ。題・テーマ・共有は索引の今の値を使い、
+    // 台帳の古い値で上書きしない。旧パスのページが消してあれば、移しただけで復活させない
+    const old = typeof entry === 'object' && entry.movedFrom ? bySource.get(entry.movedFrom) : null;
+    if (old) {
+      if (!old.removed) { plan.push({ rel, args: ['--moved-from', String(entry.movedFrom)], why: 'moved' }); seen.add(rel); }
+      continue;
+    }
     plan.push({ rel, args: typeof entry === 'object' ? argsForEntry(entry) : [], why: 'new' });
     seen.add(rel);
   }
@@ -122,13 +162,22 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(im
     plan = [one];
   } else {
     plan = planLivePublish({ items, ledgerEntries, mtimeOf, skipEntry });
+    const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' });
+    const drift = ledgerShareDrift({ items, ledgerEntries: ledgerEntries.filter((e) => !skipEntry(e)), today });
+    if (drift.length > 0) {
+      console.log(`⚠️  台帳 pages.yaml に共有が書いてあるのに、共有されていないページ ${drift.length} 件（索引が正本なので、載っているページの共有は台帳では始まりません）`);
+      for (const d of drift) {
+        console.log(`   ${d.rel}\n      npm run page:put -- ${JSON.stringify(path.join(base, d.rel))} --share ${d.share}${d.until ? ` --until ${d.until}` : ''}${d.keep ? ` --keep ${d.keep}` : ''}`);
+      }
+      console.log('   共有をやめたのなら、台帳の share: の行を消してください');
+    }
   }
   if (plan.length === 0) {
     console.log('📄 載せ直すページはありません');
     if (!dryRun) await writeLocalViews(store, items);
     process.exit(0);
   }
-  console.log(`📄 載せ直すページ ${plan.length} 件（直した ${plan.filter((p) => p.why === 'changed').length}・台帳に足された ${plan.filter((p) => p.why === 'new').length}）`);
+  console.log(`📄 載せ直すページ ${plan.length} 件（直した ${plan.filter((p) => p.why === 'changed').length}・移した ${plan.filter((p) => p.why === 'moved').length}・台帳に足された ${plan.filter((p) => p.why === 'new').length}）`);
   let failed = 0;
   const work = mkdtempSync(path.join(tmpdir(), 'kyoyukun-live-'));
   const itemsFile = path.join(work, 'items.json');
@@ -148,7 +197,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(im
       });
       const out = `${done.stdout}${done.stderr}`.trim().split('\n');
       if (done.status === 0) {
-        console.log(out.filter((l) => /✅|https:\/\/|⚠️/.test(l)).map((l) => `   ${l.trim()}`).join('\n'));
+        console.log(out.filter((l) => /✅|🗄️|https:\/\/|⚠️/.test(l)).map((l) => `   ${l.trim()}`).join('\n'));
         // 書いた項目で差し替えて次のページへ渡す（同じ slug を2つ作らない・一覧に前のページを残す）
         if (existsSync(writtenFile)) {
           const written = JSON.parse(readFileSync(writtenFile, 'utf8'));
@@ -160,7 +209,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(im
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
-  // 失敗したページがあっても、載せられた分で手元の一覧を最新にする
-  if (!dryRun && failed) await writeLocalViews(store, current);
+  // 失敗したページや、保管庫のまま置き場だけ直したページがあっても、手元の一覧を最新にする
+  if (!dryRun) await writeLocalViews(store, current);
   if (failed) { console.error(`❌ ${failed} 件を載せられませんでした`); process.exit(1); }
 }

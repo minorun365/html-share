@@ -19,6 +19,30 @@ export function oldVersions() {
     .map((f) => readFileSync(path.join(historyDir, f), 'utf8'));
 }
 
+/**
+ * ページ固有の規則で太字を1行の見出しにしている所（.step b{display:block} など）に、本文用のマーカーを引かせない。
+ * マーカーの無い古い版から差し替えると、見出しの横幅いっぱいに色の帯が付くため
+ */
+export function plainBlockBoldCss(css) {
+  return css.replace(/([^{}]*\b(?:b|strong)\s*)\{([^{}]*)\}/g, (rule, selector, body) => (
+    /display\s*:\s*(?:block|flex|grid)/.test(body) && !/background/.test(body)
+      ? `${selector}{${body.replace(/;?\s*$/, '')};background:none!important}` : rule));
+}
+
+/**
+ * 太字のマーカーが入る前の版で書いたページへ足す規則。当時のページは太字を多く使っていて、
+ * マーカーを引くと全部の太字に色が付くので、太字だけは書いたときの見た目にする
+ */
+export const NO_MARKER = ':root[data-brief] .wrap b,:root[data-brief] .wrap strong{background:none!important;padding:0}';
+export const hasMarker = (css) => css.includes('マーカーで強調');
+
+export function plainBlockBold(html) {
+  const e = html.indexOf(END);
+  const close = e < 0 ? -1 : html.indexOf('</style>', e);
+  if (close < 0) return html;
+  return html.slice(0, e + END.length) + plainBlockBoldCss(html.slice(e + END.length, close)) + html.slice(close);
+}
+
 export function refreshHtml(html, current = briefCss(), olds = oldVersions()) {
   if (!/<html\b[^>]*\bdata-brief\s*=/i.test(html)) return { status: 'v1' };
   if (html.includes(current)) {
@@ -34,9 +58,20 @@ export function refreshHtml(html, current = briefCss(), olds = oldVersions()) {
     if (s < 0 || e < 0) return { status: 'unknown' };
     out = html.slice(0, s) + current + html.slice(e + END.length).replace(/^\n/, '');
   }
-  out = ensureBriefDefs(out);
+  out = plainBlockBold(ensureBriefDefs(out));
   if (pageText(out) !== pageText(html)) throw new Error('本文の文字列が変わるため中止しました');
   return { status: 'refreshed', html: out };
+}
+
+/** 1ファイルを最新版へ差し替える。見た目だけの差し替えなので、共有くんの一覧の更新日（mtime）を動かさない */
+export function refreshFile(file, { write = true, current, olds } = {}) {
+  const r = refreshHtml(readFileSync(file, 'utf8'), current, olds);
+  if (r.status === 'refreshed' && write) {
+    const st = statSync(file);
+    writeFileSync(file, r.html);
+    utimesSync(file, st.atime, st.mtime);
+  }
+  return r.status;
 }
 
 function main(args) {
@@ -51,16 +86,9 @@ function main(args) {
   const count = {};
   for (const file of files) {
     try {
-      const html = readFileSync(file, 'utf8');
-      const r = refreshHtml(html, current, olds);
-      count[r.status] = (count[r.status] ?? 0) + 1;
-      if (r.status === 'unknown') console.error(`版が分からない: ${file}`);
-      if (r.status === 'refreshed' && write) {
-        // 見た目だけの差し替えなので、共有くんの一覧の更新日（mtime）を動かさない
-        const st = statSync(file);
-        writeFileSync(file, r.html);
-        utimesSync(file, st.atime, st.mtime);
-      }
+      const status = refreshFile(file, { write, current, olds });
+      count[status] = (count[status] ?? 0) + 1;
+      if (status === 'unknown') console.error(`版が分からない: ${file}`);
     } catch (error) {
       count.error = (count.error ?? 0) + 1;
       console.error(`エラー ${file}: ${error.message}`);

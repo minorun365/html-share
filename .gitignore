@@ -5,3 +5,4 @@ dist/
 .share-salt
 undefined-*.png
 .signing-key
+.signing-key-previous

@@ -1,0 +1,535 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<!-- ⚠️ black-translucent へ戻さないこと。iOS 26 の Liquid Glass は、ホーム画面Webアプリで
+     「本文がステータスバーの背面まで描画されている」とき、そのセーフエリアへ
+     プログレッシブぼかしを敷く（下へ 35〜40pt 伸びる）。CSS にも meta にも opt-out は無い。
+     共有くんは上端が濃い青のベタなので、ぼかしと同時にかかる白味で
+     「常にスクロール中みたいに青がぼやける」状態になっていた。
+     default にすると本文がステータスバーの下から始まり、その帯は theme-color で塗られる。
+     env(safe-area-inset-top) は 0 になるが、全箇所 env(..., 0px) 経由なので素直に畳まれる。 -->
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<title>アプリ管理</title>
+<link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="theme-color" content="#0a4695">
+<style>
+:root {
+  /* 上バーの配色。ブランドの青を保ったまま、右下へ向かって白へ抜ける。
+     白のにじみは中心を右下の外へ置いてあるので、上端の色には触れない */
+  --bar-glow: radial-gradient(135% 220% at 104% 142%,
+    rgba(255, 255, 255, .82) 0%,
+    rgba(150, 226, 250, .52) 28%,
+    rgba(1, 182, 236, 0) 64%);
+  /* 画面上端に接する色。theme-color と html の背景もこれに合わせること。
+     トップ（shell/index.html）と同じ値にする。ここがずれると、トップから
+     インボックスへ移った瞬間に Dynamic Island の色だけ変わって継ぎはぎに見える */
+  --safe-top: #0a4695;
+  /* Dynamic Island / ステータスバーの高さ。env() を直に書かず変数へ通しておくと、
+     PCのブラウザでも値を差し込んで iPhone の見え方を再現できる（検証用） */
+  --safe-top-inset: env(safe-area-inset-top, 0px);
+  /* 上のバーと本文で共有する左右の余白。ここ1か所だけを直せば全部そろう */
+  --gutter: clamp(1.15rem, 3vw, 2.75rem);
+  /* 上のバー・本文・下端で共有する最大幅。カード3段（23rem×3＋段間1.25rem×2＝71.5rem）に
+     左右の余白（最大2.75rem×2）を足した実寸。ここを削ると3段目が出なくなる */
+  --shell-w: 77rem;
+  --blue-deep: #0e0d6a;
+  --blue: #0a4695;
+  --blue-mid: #0862aa;
+  --blue-bright: #0aa0dc;
+  --blue-soft: #eaf2fb;
+  --blue-line: #cfe0f2;
+  --blue-grad: linear-gradient(135deg, #0e0d6a 0%, #0a4695 45%, #0862aa 68%, #01b6ec 100%);
+  --ink: #1a1a1f;
+  --sub: #45454d;
+  --mut: #6b6b73;
+  --line: #e5e5ea;
+  --soft: #f6f7f9;
+  --gold: #f0b21f;
+  --gold-deep: #8a5a00;
+  --gold-soft: #fdf3d2;
+  --white: #fff;
+  --success: #176b42;
+  --success-soft: #e8f6ef;
+  --danger: #a42828;
+}
+* { box-sizing: border-box; }
+html { background: var(--soft); }
+body {
+  margin: 0;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  color: var(--ink);
+  background: var(--soft);
+  font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+button, input { font: inherit; }
+button { -webkit-tap-highlight-color: transparent; }
+/* ── 上のバー。戻る・現在地・件数・更新を1行に収める（トップと同じ作り）───
+   スクロールしても留まるので、下まで読んでから戻れる */
+.topbar {
+  position: sticky; top: 0; z-index: 12;
+  /* セーフエリアぶんも自分の背景で塗る。ここを本文側へ押し出すと、上端だけ
+     別の色（html の背景）が覗いて継ぎはぎになる */
+  padding-top: var(--safe-top-inset);
+  color: var(--white);
+  /* PCは横に長いので斜めのまま。右下へ向かって白へ抜ける */
+  background:
+    var(--bar-glow),
+    linear-gradient(115deg, #0e0d6a 0%, #0a4695 40%, #0862aa 70%, #0aa0dc 100%);
+  box-shadow: 0 6px 20px rgba(14, 13, 106, .16);
+}
+.topbar-inner {
+  width: min(var(--shell-w), 100%); margin: 0 auto;
+  height: 3.4rem;
+  padding-right: max(var(--gutter), env(safe-area-inset-right));
+  padding-left: max(var(--gutter), env(safe-area-inset-left));
+  display: flex; align-items: center; gap: .55rem;
+}
+.brand {
+  flex: none;
+  margin-left: -.5rem; padding: .35rem .55rem;
+  display: inline-flex; align-items: center; gap: .45rem;
+  border: 0; border-radius: .6rem; background: transparent; color: var(--white);
+  font: inherit; font-size: .95rem; font-weight: 700; letter-spacing: .04em;
+  text-decoration: none; cursor: pointer; transition: background .16s ease;
+}
+.brand:hover { background: rgba(255, 255, 255, .16); }
+.brand:active { background: rgba(255, 255, 255, .24); }
+.brand svg {
+  width: 1.1rem; height: 1.1rem; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round; opacity: .85;
+}
+.brand-meta {
+  flex: 1; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: .74rem; color: rgba(255, 255, 255, .7);
+  font-variant-numeric: tabular-nums;
+}
+.topbar-actions { flex: none; margin-left: auto; display: flex; align-items: center; gap: .4rem; }
+/* 右上はトップと同じく枠も面も付けず記号だけ。押したときだけ淡く光らせる */
+.tb-btn {
+  width: 2.4rem; height: 2.4rem; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 0; border-radius: 999px;
+  background: transparent; color: var(--white);
+  font: inherit; cursor: pointer;
+  transition: background .18s ease;
+}
+.tb-btn:hover { background: rgba(255, 255, 255, .16); }
+.tb-btn:active { transform: scale(.97); }
+.tb-btn:disabled { opacity: .55; cursor: default; }
+.tb-btn svg {
+  width: 1.15rem; height: 1.15rem; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+main, footer { width: min(var(--shell-w), 100%); margin: 0 auto; }
+main {
+  flex: 1;
+  padding: 1.1rem max(var(--gutter), env(safe-area-inset-right))
+           calc(2rem + env(safe-area-inset-bottom))
+           max(var(--gutter), env(safe-area-inset-left));
+  background: var(--soft);
+}
+/* ── アプリ管理 ──
+   地と上のバーは、ほかの画面と同じくサイトのテーマ（build が後ろへ足す）に任せる。
+   テーマと同じ名前の class を避けるため、部品の名前は x- で始める。テーマに負けないよう html:root で1段強くする */
+html:root body {
+  --i1: #0b0d0e; --i2: #55616a; --hair: rgba(11, 13, 14, .1); --soft2: rgba(255, 255, 255, .72); --bar: #c9d3da; --red: #c8322b; --now: #1492b8;
+  color: var(--i1);
+}
+/* 更新アイコンは読み込み中も薄くせず、回して示す（薄くすると、有るように見えたり無いように見えたりするため） */
+html:root body .topbar .tb-btn { opacity: 1; }
+html:root body .topbar .tb-btn:disabled svg { animation: x-spin .8s linear infinite; }
+@keyframes x-spin { to { transform: rotate(360deg); } }
+html:root body main { padding-top: 2.5rem; padding-bottom: calc(5rem + env(safe-area-inset-bottom)); font-variant-numeric: tabular-nums; }
+main :is(h1, h2, h3, p, ul, dl, dd) { margin: 0; padding: 0; }
+main :is(h1, h2, h3) { color: var(--i1); font-weight: 600; letter-spacing: 0; }
+main :is(h1, h2) { color: var(--t-title); font-family: var(--t-head); font-weight: var(--t-head-weight); }
+[hidden] { display: none !important; }
+.x-hit { position: absolute; inset: 0; z-index: 1; width: 100%; border: 0; background: transparent; cursor: pointer; }
+:is(.x-hit, .x-btn):focus-visible { outline: 2px solid var(--now); outline-offset: 4px; border-radius: 16px; }
+.x-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: .375rem; min-height: 2.75rem; padding: 0 1.25rem;
+  border: 0; border-radius: 12px; background: var(--soft2); color: var(--i1);
+  font-size: .9rem; font-weight: 500; text-decoration: none; white-space: nowrap; cursor: pointer;
+}
+.x-btn.main { background: var(--t-cta); color: #fff; box-shadow: var(--t-cta-shadow); }
+.x-btn:hover { opacity: .8; }
+.x-btn:disabled { opacity: .5; cursor: default; }
+.x-btn svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.x-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem 2rem; flex-wrap: wrap; margin-bottom: 3rem; }
+.x-head :is(h1), .x-dh h1 { min-width: 0; font-size: 2.5rem; line-height: 1.3; overflow-wrap: anywhere; }
+.x-head p { font-size: 1rem; }
+.x-head p span { margin-right: .75rem; color: var(--i2); }
+.x-head.bad h1 { color: var(--red); }
+.x-issues { margin: -1.5rem 0 3rem; }
+.x-issues li { display: flex; align-items: center; justify-content: space-between; gap: .5rem 1.5rem; padding: .625rem 0; font-size: 1rem; line-height: 1.6; }
+.x-issues li > span { min-width: 0; overflow-wrap: anywhere; }
+.x-issues, .x-watch { list-style: none; }
+.x-notice { display: grid; justify-items: start; gap: 1.25rem; font-size: 1rem; line-height: 1.6; }
+/* Webアプリ。どれも同じ大きさで並べる */
+.x-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2rem 1.25rem; }
+.x-tile, .x-line { position: relative; min-width: 0; }
+.x-shot { position: relative; overflow: hidden; aspect-ratio: 16 / 10; border-radius: 12px; background: var(--soft2); }
+.x-shot img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; transition: transform .35s ease; }
+.x-shot::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--hair); }
+.x-tile:has(.x-hit:hover) img { transform: scale(1.03); }
+.x-tile.ng .x-shot::after { box-shadow: inset 0 0 0 3px var(--red); }
+.x-cap { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; margin-top: .75rem; }
+:is(.x-cap, .x-row) h3 { min-width: 0; font-size: .95rem; font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
+:is(.x-cap, .x-row) span { flex: none; font-size: .95rem; line-height: 1.5; color: var(--i2); }
+main .x-sub { margin-top: 2px; font-size: .82rem; line-height: 1.55; color: var(--i2); }
+.x-cap :is(h3, span) { font-size: .9rem; }
+.x-cap h3 { word-break: auto-phrase; }
+.x-nm { flex: 1; min-width: 0; }
+:is(.x-row) .x-rt { text-align: right; font-size: .85rem; line-height: 1.55; }
+.x-rt b { display: block; font-weight: 500; color: var(--i1); }
+.ng :is(.x-cap, .x-row) span { color: var(--red); font-weight: 500; }
+/* 裏で動く処理・MacとiPhone。行の頭にアイコン */
+.x-gh { margin-top: 0 !important; margin-bottom: .75rem !important; font-size: 1.25rem; }
+.x-gh ~ .x-gh { margin-top: 3rem !important; }
+html:root body main .x-sg { margin: 1.5rem 0 .25rem; font-size: .95rem; font-weight: 600; color: var(--i2); }
+html:root body main .x-gh + .x-sg { margin-top: 0; }
+.x-lines { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 4rem; }
+.x-line { display: flex; align-items: center; gap: .75rem; padding: .5rem 0; }
+.x-line .x-ic { width: 2.5rem; height: 2.5rem; }
+.x-line:has(.x-hit:hover) h3 { text-decoration: underline; text-underline-offset: 4px; }
+.x-row { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.x-ic { flex: none; display: grid; place-items: center; width: 3rem; height: 3rem; overflow: hidden; border-radius: 24%; background: var(--soft2); box-shadow: 0 0 0 1px var(--hair); }
+.x-ic img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.x-ic svg { width: 56%; height: 56%; fill: none; stroke: #fff; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+/* 詳細（画面全体） */
+.x-dh { display: flex; align-items: center; justify-content: space-between; gap: 1rem 2rem; flex-wrap: wrap; margin-bottom: 2.5rem; }
+.x-ttl { display: flex; align-items: center; gap: 1.25rem; min-width: 0; }
+.x-ttl .x-ic { width: 4rem; height: 4rem; }
+.x-btns { display: flex; flex-wrap: wrap; gap: .5rem; }
+.x-lead { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 3.5rem; align-items: center; }
+.x-lead.x-solo { grid-template-columns: minmax(0, 36rem); }
+main .x-about { margin-bottom: 1.25rem; font-size: 1.25rem; font-weight: 500; line-height: 1.6; }
+.x-facts div { display: flex; justify-content: space-between; gap: 1rem; padding: .7rem 0; font-size: 1rem; line-height: 1.5; }
+.x-facts dt { color: var(--i2); }
+.x-facts dd { font-weight: 500; text-align: right; }
+.x-sec { margin-top: 4.5rem; }
+.x-sec h2 { font-size: 1.25rem; }
+main .x-watch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .875rem 4rem; margin-top: 1.25rem; font-size: 1rem; line-height: 1.5; color: var(--i2); }
+.x-watch .bad { color: var(--red); font-weight: 500; }
+.x-watch a { color: inherit; }
+.x-fold { border-block: 1px solid var(--hair); }
+.x-watch + .x-fold { margin-top: 1.5rem; }
+.x-fold summary { display: flex; align-items: center; gap: 1rem; padding: 1rem 0; font-size: 1rem; line-height: 1.5; list-style: none; cursor: pointer; }
+.x-fold summary::-webkit-details-marker { display: none; }
+.x-fold summary b { font-size: 1.25rem; font-weight: 600; }
+.x-watch + .x-fold summary b { font-size: 1rem; }
+.x-fold summary span { margin-left: auto; color: var(--i2); }
+.x-fold summary::after { content: ""; flex: none; width: .5rem; height: .5rem; margin: -.25rem .25rem 0 0; border-right: 1.6px solid var(--i2); border-bottom: 1.6px solid var(--i2); transform: rotate(45deg); }
+.x-fold[open] summary::after { margin-top: .25rem; transform: rotate(-135deg); }
+.x-fold summary:focus-visible { outline: 2px solid var(--now); outline-offset: 4px; border-radius: 4px; }
+main .x-fold .x-watch { margin: .25rem 0 1.5rem; }
+.x-plot { display: flex; align-items: flex-end; height: 13rem; padding-top: 1.75rem; }
+.x-col { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
+.x-col i { display: block; width: calc(100% - 8px); border-radius: 4px 4px 0 0; background: var(--bar); }
+.x-col i.now { background: var(--now); }
+.x-col:hover i { background: #5fa9c0; }
+.x-col em { margin-bottom: .3rem; font-size: .9rem; font-style: normal; font-weight: 500; }
+.x-axis { position: relative; height: 1.5rem; margin-top: .5rem; font-size: .85rem; line-height: 1.5rem; color: var(--i2); }
+.x-axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.x-tip { position: fixed; z-index: 40; transform: translate(-50%, -100%); padding: .35rem .6rem; border-radius: 6px; background: var(--i1); color: #fff; font-size: .85rem; white-space: nowrap; pointer-events: none; }
+@media (max-width: 62rem) {
+  .x-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .x-lines { grid-template-columns: minmax(0, 1fr); }
+  .x-lead { grid-template-columns: minmax(0, 1fr); gap: 2rem; }
+}
+@media (max-width: 40rem) {
+  html:root body main { padding-top: 1.25rem; }
+  .x-head { margin-bottom: 2rem; }
+  .x-head h1, .x-dh h1 { font-size: 1.75rem; }
+  .x-head h1 { font-size: 1.6rem; }
+  .x-issues { margin: -.75rem 0 2rem; }
+  .x-issues li { flex-direction: column; align-items: flex-start; }
+  .x-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem .875rem; }
+  .x-cap { flex-direction: column; gap: 0; margin-top: .625rem; }
+  .x-ttl { gap: .875rem; }
+  .x-ttl .x-ic { width: 3.5rem; height: 3.5rem; }
+  .x-dh { margin-bottom: 1.5rem; }
+  .x-btns { width: 100%; }
+  .x-btns .x-btn { flex: 1; }
+  .x-btns .main { flex: 1 0 100%; }
+  .x-sec { margin-top: 3rem; }
+  main .x-watch { grid-template-columns: minmax(0, 1fr); }
+  .x-plot { height: 10rem; }
+  .x-col i { width: calc(100% - 4px); }
+}
+@media (prefers-reduced-motion: reduce) { .x-shot img { transition: none; } html:root body .topbar .tb-btn:disabled svg { animation: none; } }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" id="back" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg><span id="title">アプリ管理</span></a>
+    <span class="brand-meta" id="meta"></span>
+    <div class="topbar-actions">
+      <button class="tb-btn" id="reload" type="button" aria-label="更新" title="更新"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6v5h-5M19 11a7 7 0 1 0 .2 5"/></svg></button>
+    </div>
+  </div>
+</header>
+<main id="root"></main>
+<div class="x-tip" id="tip" hidden></div>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  // 4つめは同じ見出しの中の小見出し。launchd の処理は Claude を使うかどうかで分ける
+  const LAUNCHD = 'Macの自動実行（launchd）';
+  const GROUPS = [['web', 'Webアプリ'], ['app', 'MacとiPhoneのアプリ'], ['aws', 'AWSで動く処理'], ['claude', LAUNCHD, 'Claudeを使う'], ['mac', LAUNCHD, 'Claudeを使わない']];
+  /** 画像を持たないアプリのアイコン。[地の色, 線の絵]。名前は docs/app-inventory.md の icon に書く */
+  const GLYPHS = {
+    x: ['#0f1419', '<path fill="#fff" stroke="none" d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/>'],
+    calendar: ['#e8590c', '<rect x="4" y="5.5" width="16" height="14.5" rx="2.5"/><path d="M4 10.5h16M8.5 3.5v4M15.5 3.5v4M9 15.2l2.2 2.2 4-4.2"/>'],
+    chat: ['#06c755', '<path d="M12 4.5c-4.7 0-8.5 3-8.5 6.8 0 2.300 1.400 4.300 3.600 5.500L6.600 20l3.700-2.200c.55.08 1.100.12 1.700.12 4.700 0 8.500-3 8.500-6.700S16.700 4.500 12 4.500Z"/><path d="M8.600 11.300h.01M12 11.300h.01M15.400 11.300h.01"/>'],
+    image: ['#7048c6', '<rect x="4" y="4.500" width="16" height="15" rx="2.500"/><circle cx="9" cy="9.700" r="1.600"/><path d="m4.500 17.500 4.700-4.200 3.300 2.900 3.200-3.200 4 3.800"/>'],
+    moon: ['#2b3a67', '<path d="M20 14.200A8.300 8.300 0 0 1 9.800 4a8.300 8.300 0 1 0 10.200 10.200Z"/>'],
+    search: ['#c2255c', '<circle cx="11" cy="11" r="6.500"/><path d="m16 16 4 4"/>'],
+    book: ['#0b7285', '<path d="M12 7c-1.800-1.500-4.300-2-8-2v13c3.700 0 6.200.5 8 2 1.800-1.500 4.300-2 8-2V5c-3.700 0-6.200.5-8 2ZM12 7v13"/>'],
+    trash: ['#2f9e44', '<path d="M4.500 7h15M9.500 7V4.500h5V7M6.500 7l.9 12.500h9.200L17.500 7M10.300 11v5M13.700 11v5"/>'],
+    bag: ['#1864ab', '<rect x="4" y="8" width="16" height="11.500" rx="2.500"/><path d="M9 8V5.500h6V8M4 13h16"/>'],
+    building: ['#0b7285', '<path d="m4 9.500 8-5 8 5ZM6.500 12.500v4.500M12 12.500v4.500M17.500 12.500v4.500M4 20h16"/>'],
+    filter: ['#e8590c', '<path d="M4 5.500h16l-6.200 7.300v6.200l-3.600-2v-4.200Z"/>'],
+    shield: ['#2f9e44', '<path d="M12 4 5 6.500V12c0 4 2.900 6.800 7 8 4.100-1.200 7-4 7-8V6.500ZM9 12l2.200 2.200 4-4.200"/>'],
+    sync: ['#7048c6', '<path d="M19.500 5v4.500H15M4.500 19v-4.500H9M18.800 9.500A7.300 7.300 0 0 0 5.700 8.200M5.200 14.500a7.300 7.300 0 0 0 13.100 1.300"/>'],
+    link: ['#1492b8', '<path d="M10 14a4 4 0 0 0 5.700 0l3-3A4 4 0 0 0 13 5.300l-1.200 1.200M14 10a4 4 0 0 0-5.700 0l-3 3a4 4 0 0 0 5.700 5.700l1.200-1.200"/>'],
+    inbox: ['#c2255c', '<path d="M4 13.500 6.500 5h11L20 13.500V19H4ZM4 13.500h4.500l1.300 2.500h4.400l1.300-2.500H20"/>'],
+    people: ['#0b7285', '<circle cx="9" cy="8.500" r="3"/><path d="M3.500 19c0-3.300 2.300-5.300 5.500-5.300s5.500 2 5.500 5.300M15.500 5.800a3 3 0 0 1 0 5.400M17 14.200c2.200.6 3.500 2.300 3.500 4.800"/>'],
+    clock: ['#1864ab', '<circle cx="12" cy="12" r="8"/><path d="M12 7.500V12l3 2"/>'],
+    check: ['#2f9e44', '<rect x="4.500" y="4.500" width="15" height="15" rx="3"/><path d="m8.500 12.200 2.500 2.500 4.700-5"/>'],
+    upload: ['#0f1419', '<path d="M12 15.500V4.500M7.500 9 12 4.500 16.500 9M4.500 15v4.500h15V15"/>'],
+    mic: ['#e8590c', '<rect x="9" y="3.500" width="6" height="10.500" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/>'],
+    box: ['#a0651a', '<path d="m12 3.800 7.500 4v8.400L12 20.200l-7.500-4V7.800ZM4.500 7.800 12 12l7.500-4.200M12 12v8.200"/>'],
+    sliders: ['#5c677d', '<path d="M4 7h8M18 7h2M4 17h2M12 17h8"/><circle cx="15" cy="7" r="2.600"/><circle cx="9" cy="17" r="2.600"/>'],
+  };
+  let view = null;
+  let loading = false;
+  let listY = 0;
+  let shown; // いま描いている画面（null は一覧、文字列は詳細のアプリ名）
+  const asked = new Set();
+
+  /** 要素を作る。文字は必ず textContent で入れる */
+  function el(tag, props = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(props)) {
+      if (key === 'class') node.className = value;
+      else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+      else if (value != null) node.setAttribute(key, value);
+    }
+    node.append(...children.filter((c) => c != null));
+    return node;
+  }
+  const out = (href) => ({ href, target: '_blank', rel: 'noopener' });
+  function svg(paths) {
+    const box = document.createElement('template');
+    box.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`; // 渡すのはこのファイルに書いた絵だけ
+    return box.content.firstChild;
+  }
+  const asset = (name) => `/apps/assets/${encodeURIComponent(name)}`;
+
+  function when(iso) {
+    if (!iso) return '未受信';
+    const jst = (d) => new Date(d.getTime() + 9 * 3600e3).toISOString();
+    const at = jst(new Date(iso));
+    return at.slice(0, 10) === jst(new Date()).slice(0, 10) ? at.slice(11, 16) : `${+at.slice(5, 7)}/${+at.slice(8, 10)} ${at.slice(11, 16)}`;
+  }
+
+  async function sha256(text) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  // 台帳への追加は、インボックスへ依頼を入れて Mac の Claude に頼む
+  async function askToAdd(id, button) {
+    button.disabled = true;
+    button.textContent = '送信中';
+    const body = JSON.stringify({
+      title: `${id} をアプリ管理の一覧に追加`,
+      question: `自作アプリの点検で見つかった「${id}」を、用途を調べて ${view.ledger ?? 'personal'} の docs/app-inventory.md（表・app-audit ブロック・app-tiles ブロック）へ追加して。`,
+      target: view.ledger ?? 'personal',
+    });
+    try {
+      const res = await fetch('/api/reviews', { method: 'POST', body, headers: { 'content-type': 'application/json', 'x-amz-content-sha256': await sha256(body) } });
+      if (!res.ok) throw new Error();
+      asked.add(id);
+      button.textContent = '依頼しました';
+    } catch {
+      button.disabled = false;
+      button.textContent = '送れませんでした。もう一度';
+    }
+  }
+
+  const open = (name) => { location.hash = encodeURIComponent(name); };
+  const current = () => {
+    try { return decodeURIComponent(location.hash.slice(1)) || null; } catch { return null; }
+  };
+
+  function issueRow(issue) {
+    let action = null;
+    if (issue.add) {
+      action = el('button', { class: 'x-btn', type: 'button', onclick: (e) => askToAdd(issue.add, e.currentTarget) }, asked.has(issue.add) ? '依頼しました' : '一覧に追加');
+      action.disabled = asked.has(issue.add);
+    } else if (issue.app) action = el('button', { class: 'x-btn', type: 'button', onclick: () => open(issue.app) }, '詳しく見る');
+    return el('li', {}, el('span', {}, issue.add ? issue.title : [issue.title, issue.text].filter(Boolean).join('。')), action);
+  }
+
+  // 見出しの並びは、仕事用・個人用のどちらでも、どの状態でも同じにする（左に結果、右に費用、不具合はその下の行）。
+  // まだ測れていないアプリがあっても見出しは変えず、そのアプリの行に「未計測」と出す
+  function head() {
+    const names = [...new Set(view.issues.filter((i) => i.app).map((i) => i.app))];
+    const others = view.issues.filter((i) => !i.app);
+    const broken = others.filter((i) => !i.add);
+    const bad = names.length > 0 || broken.length > 0;
+    let title = 'すべて正常稼働しています！';
+    if (names.length) title = names.length === 1 ? `${names[0]}で不具合` : `${names.length}つのアプリで不具合`;
+    else if (broken.length) title = '監視の情報が集まっていません';
+    const rows = [...view.issues.filter((i) => i.app), ...others];
+    return [
+      el('div', { class: `x-head${bad ? ' bad' : ''}` }, el('h1', {}, title),
+        el('p', {}, el('span', {}, '今月のAWS費用'), view.cost ?? '未計測')),
+      rows.length ? el('ul', { class: 'x-issues' }, ...rows.map(issueRow)) : null,
+    ];
+  }
+
+  const hit = (app) => el('button', { class: 'x-hit', type: 'button', 'aria-label': `${app.name}の詳細`, onclick: () => open(app.name) });
+  const shot = (app) => el('div', { class: 'x-shot' }, app.shot ? el('img', { alt: '', src: asset(app.shot) }) : null);
+  function icon(app) {
+    if (!app.icon) return null;
+    if (app.icon.includes('.')) return el('span', { class: 'x-ic' }, el('img', { alt: '', src: asset(app.icon) }));
+    const [color, paths] = GLYPHS[app.icon] ?? ['#5c677d', '<rect x="5" y="5" width="14" height="14" rx="3"/>'];
+    return el('span', { class: 'x-ic', style: `background:${color}` }, svg(paths));
+  }
+  const text = (app) => (app.q ? el('span', {}, app.q) : null);
+  const mark = (name, app) => `${name}${app.state === 'bad' ? ' ng' : ''}`;
+  const about = (app) => el('p', { class: 'x-sub' }, app.about);
+  const tile = (app) => el('article', { class: mark('x-tile', app) }, hit(app), shot(app), el('div', { class: 'x-cap' }, el('h3', {}, app.name), text(app)), about(app));
+  const line = (app) => el('article', { class: mark('x-line', app) }, hit(app), icon(app), el('div', { class: 'x-row' },
+    el('div', { class: 'x-nm' }, el('h3', {}, app.name), about(app)), el('span', { class: 'x-rt' }, app.when ? el('b', {}, app.when) : null, app.q)));
+
+  function list() {
+    if (!view.apps.length) return [notice('アプリの一覧がまだ届いていません。端末から POST /api/apps/mac へ送ると表示されます。')];
+    const parts = head();
+    let last = '';
+    for (const [key, label, sub] of GROUPS) {
+      const apps = view.apps.filter((a) => a.group === key);
+      if (!apps.length) continue;
+      if (label !== last) parts.push(el('h2', { class: 'x-gh' }, label));
+      if (sub) parts.push(el('h3', { class: 'x-sg' }, sub));
+      last = label;
+      parts.push(el('div', { class: key === 'web' ? 'x-tiles' : 'x-lines' }, ...apps.map(key === 'web' ? tile : line)));
+    }
+    return parts;
+  }
+
+  function chart({ label, unit, today, days }) {
+    const max = Math.max(...days.map((d) => d.value), 1);
+    const peak = days.findIndex((d) => d.value === max);
+    const last = days.length - 1;
+    const short = (d, i) => (i === last && today ? '今日' : d.day.replace(/（.*/, ''));
+    return el('section', { class: 'x-sec' }, el('h2', {}, `${label}、直近${days.length}日`),
+      el('div', { class: 'x-plot', role: 'img', 'aria-label': days.map((d) => `${d.day} ${d.value}${unit}`).join('、') },
+        ...days.map((d, i) => el('span', { class: 'x-col', 'data-tip': `${d.day} ${d.value.toLocaleString('ja-JP')}${unit}` },
+          i === peak || i === last ? el('em', {}, d.value.toLocaleString('ja-JP')) : null,
+          el('i', { class: i === last ? 'now' : '', style: `height:${d.value ? Math.max(3, d.value / max * 100) : 1.5}%` })))),
+      el('div', { class: 'x-axis', 'aria-hidden': 'true' }, ...days.map((d, i) => (i === last || (i % 3 === 0 && i < last - 1)
+        ? el('span', { style: `left:${(i + 0.5) / days.length * 100}%` }, short(d, i)) : null))));
+  }
+
+  // 正常な項目は1行に畳む。不具合と、情報が届いていない項目は畳まずに先に出す
+  function watch(app) {
+    if (!app.watch.length) return null;
+    const pick = (state) => app.watch.filter((w) => w.state === state);
+    const [bad, ok] = [pick('bad'), pick('ok')];
+    const rest = app.watch.filter((w) => w.state !== 'bad' && w.state !== 'ok');
+    const items = (list) => el('ul', { class: 'x-watch' }, ...list.map((w) => el('li', { class: w.state }, w.url ? el('a', out(w.url), w.text) : w.text)));
+    const open = [...bad, ...rest];
+    const fold = ok.length ? el('details', { class: 'x-fold' },
+      el('summary', {}, el('b', {}, open.length ? '正常な項目' : '監視'), el('span', {}, open.length ? `${ok.length}項目` : `${ok.length}項目すべて正常`)), items(ok)) : null;
+    return el('section', { class: 'x-sec' }, open.length ? el('h2', {}, bad.length ? `監視の${bad.length}件で不具合` : '監視') : null, open.length ? items(open) : null, fold);
+  }
+
+  function detail(app) {
+    const buttons = app.links.map((l, i) => el('a', { class: `x-btn${i === 0 && app.group === 'web' ? ' main' : ''}`, ...out(l.url), 'aria-label': `${l.label}（別のタブで開く）` },
+      l.label, svg('<path d="M8 6h10v10M18 6 6 18"/>')));
+    return [
+      el('div', { class: 'x-dh' }, el('div', { class: 'x-ttl' }, icon(app), el('h1', {}, app.name)), buttons.length ? el('div', { class: 'x-btns' }, ...buttons) : null),
+      el('div', { class: `x-lead${app.shot ? '' : ' x-solo'}` }, app.shot ? shot(app) : null, el('div', {}, el('p', { class: 'x-about' }, app.about),
+        el('dl', { class: 'x-facts' }, ...app.rows.map(([k, v]) => el('div', {}, el('dt', {}, k), el('dd', {}, v)))))),
+      app.chart ? chart(app.chart) : null,
+      watch(app),
+    ];
+  }
+
+  function render() {
+    const app = view.apps.find((a) => a.name === current());
+    const next = app?.name ?? null;
+    const moved = shown !== undefined && shown !== next;
+    $('title').textContent = app ? 'アプリの一覧へ' : 'アプリ管理';
+    $('back').setAttribute('aria-label', app ? 'アプリの一覧へ戻る' : '共有くんの一覧へ戻る');
+    $('meta').textContent = `${when(view.awsAt)} 時点`;
+    $('tip').hidden = true;
+    $('root').replaceChildren(...(app ? detail(app) : list()).filter(Boolean));
+    if (moved || (shown === undefined && app)) scrollTo(0, app ? 0 : listY);
+    shown = next;
+  }
+  // 一覧の位置は、押した瞬間ではなくスクロールのたびに覚える（ブラウザの「戻る」でも同じ所へ戻す）
+  addEventListener('scroll', () => { if (shown === null && !current()) listY = scrollY; }, { passive: true });
+  history.scrollRestoration = 'manual';
+  addEventListener('hashchange', () => { if (view) render(); });
+  $('back').addEventListener('click', (e) => {
+    if (!shown || e.metaKey || e.ctrlKey) return;
+    e.preventDefault();
+    location.hash = '';
+  });
+  document.addEventListener('pointermove', (e) => {
+    const col = e.target.closest?.('.x-col');
+    $('tip').hidden = !col;
+    if (!col) return;
+    $('tip').textContent = col.dataset.tip;
+    const box = col.getBoundingClientRect();
+    $('tip').style.left = `${Math.min(innerWidth - 70, Math.max(70, box.left + box.width / 2))}px`;
+    $('tip').style.top = `${box.top - 8}px`;
+  });
+
+  const notice = (message, action) => el('div', { class: 'x-notice' }, el('p', {}, message), action);
+  const showNotice = (...args) => $('root').replaceChildren(notice(...args));
+
+  async function load() {
+    if (loading) return;
+    loading = true;
+    $('reload').disabled = true;
+    try {
+      const res = await fetch('/api/apps', { cache: 'no-store', signal: AbortSignal.timeout(20_000) });
+      if (res.status === 401) return showNotice('ログインの期限が切れています。', el('a', { class: 'x-btn main', href: '/login.html' }, 'ログイン'));
+      if (!res.ok) throw new Error();
+      view = await res.json();
+      render();
+    } catch {
+      if (view) $('meta').textContent = '更新できませんでした';
+      else showNotice('読み込めませんでした。', el('button', { class: 'x-btn main', type: 'button', onclick: load }, 'もう一度'));
+    } finally {
+      loading = false;
+      $('reload').disabled = false;
+    }
+  }
+  $('reload').addEventListener('click', load);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+  setInterval(() => { if (!document.hidden) load(); }, 60_000);
+  load();
+})();
+</script>
+</body>
+</html>
