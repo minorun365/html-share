@@ -154,15 +154,15 @@ CDKで1つのスタックを作ります。ページはS3に置いてCloudFront�
 | `account` | デプロイ先の AWS アカウントID（必須） |
 | `profile` / `region` | AWS CLI の profile とリージョン |
 | `stackName` / `resourcePrefix` | スタック名と、名前を固定するリソースの接頭辞 |
-| `pageIndex` | 一覧の正本。`live` で DynamoDB の索引を正本にする |
-| `linkPageStyle` | `true` で、配る写しの既定スタイルシートを `/brief.css` への参照にする |
+| `pageIndex` | 一覧の元にするデータ。`live` で DynamoDB の索引を使う |
+| `linkPageStyle` | `true` で、配信するページの既定スタイルシートを `/brief.css` への参照にする |
 | `shellVersion` | `next` で今の画面を使う。書かないと以前の画面になる |
 | `siteTheme` | 画面のテーマ。既定は `glass` |
 | `themesDir` | インスタンスで追加するテーマのフォルダ |
 | `contentRoots` | ページと画像の取得を許可するフォルダの範囲 |
 | `shareOrigin` | 共有URLのオリジン。省略時は `customDomainName` |
 | `allowedCidrsFile` | 特定のネットワークだけに見せる共有URLで許可するIPの一覧 |
-| `authText` | ログイン画面と再閲覧のお願いの画面に出す例文と連絡先 |
+| `authText` | ログイン画面と、再閲覧を依頼する画面に出す例文と連絡先 |
 
 ## インボックスの安全対策
 
@@ -173,12 +173,12 @@ CDKで1つのスタックを作ります。ページはS3に置いてCloudFront�
 PCは、画面で発行した登録コードを使って `npm run inbox -- pair <登録コード>` で登録します。登録した端末の扱いは次のとおりです。
 
 - 登録は180日で切れます。期限は `npm run inbox -- device` で確認でき、切れたら登録し直します
-- 端末を登録すると、インボックスに知らせのカードが届きます。本人が画面で返事をするまで、端末からは閉じられません
+- 端末を登録すると、インボックスに通知のカードが届きます。このカードは本人が画面で返事をするまで残り、端末からは閉じられません
 - 端末からは、自分が登録したカード、本人がスマホから入れた依頼、閲覧のリクエスト、端末どうしで受け渡すカードを読めます
 
 ### 依頼の署名
 
-セッションIDを `routine-handoff-auto` にしたカードは、受け取った端末のエージェントが承認を待たずに進めます。インボックスの表はAWSの権限があれば直接書けるので、この種類のカードは送る側で署名し、受け取る側で署名を検証してから使ってください。
+セッションIDを `routine-handoff-auto` にしたカードは、受け取った端末のエージェントが承認を待たずに進めます。インボックスのテーブルは、AWSの権限があれば直接書き込めます。そのため、この種類のカードは送る側で署名し、受け取る側で署名を検証してから使ってください。
 
 1. 送る端末で鍵を作ります。秘密鍵は `~/.config/kyoyukun/card-seal/key.pem` に保存され、画面には公開鍵だけが出ます
 
@@ -186,7 +186,7 @@ PCは、画面で発行した登録コードを使って `npm run inbox -- pair 
    node scripts/card-seal.mjs keygen
    ```
 
-2. 表示された公開鍵を、受け取る端末の `~/.config/kyoyukun/card-seal/trusted/<端末名>.pem` に保存します。公開鍵はインボックスを使わずに運びます
+2. 表示された公開鍵を、受け取る端末の `~/.config/kyoyukun/card-seal/trusted/<端末名>.pem` に保存します。公開鍵は、インボックス以外の方法で受け渡してください
 
 3. 送る端末で、カードに署名してからインボックスへ入れます。`card.json` には `title`・`question`・`context`・`recommendation` を書きます
 
@@ -204,7 +204,7 @@ PCは、画面で発行した登録コードを使って `npm run inbox -- pair 
    MY_BRIEFS_HOME=<インスタンス> node scripts/review-inbox.mjs inbox | node scripts/card-seal.mjs verify
    ```
 
-検証に通ったカードは `routineAutoRuns` に残り、通らなかったカードは理由と一緒に `heldAutoRuns` へ移ります。公開鍵を1つも登録していない端末では、すべて `heldAutoRuns` になります。署名の期限は14日で、同じ署名を別のカードに付け替えても通りません。署名の対象は件名・状況・推奨・種類・セッションIDです。`question` は受付の出力に含まれないので、作業の内容は `recommendation` に書きます。
+検証に通ったカードは `routineAutoRuns` に残り、通らなかったカードは理由と一緒に `heldAutoRuns` へ移ります。公開鍵を1つも登録していない端末では、すべて `heldAutoRuns` になります。署名の期限は14日で、同じ署名を別のカードに付け替えても検証に通りません。署名の対象は件名・状況・推奨・種類・セッションIDです。`question` は受付の出力に含まれないので、作業の内容は `recommendation` に書きます。
 
 `verify` を通さない `inbox` の出力には、署名の無いカードも含まれます。エージェントに渡す手順には、必ず `verify` を通したコマンドを書いてください。
 
@@ -238,7 +238,7 @@ Cookie が切れたときは、管理面でログインし直すとページへ�
 2. 同じ値を SSM Parameter Store の SecureString に保存し、その名前を `cdk.json` の context の `ownerSessionParameterName` に書きます
 3. deploy します。本人は一度ログインし直します
 
-発行済みの共有URLはそのまま使えます。deploy 前の差分は `node scripts/engine.mjs cdk.mjs diff` で確認します。この経由の出力では、署名鍵が `<署名鍵>` に置き換わります。`cdk diff` を直接実行すると鍵の値が表示されるので使わないでください。
+発行済みの共有URLはそのまま使えます。deploy 前の差分は `node scripts/engine.mjs cdk.mjs diff` で確認します。このコマンドの出力では、署名鍵が `<署名鍵>` に置き換わります。`cdk diff` を直接実行すると鍵の値が表示されるので使わないでください。
 
 ## テーマの追加
 
@@ -253,7 +253,7 @@ Cookie が切れたときは、管理面でログインし直すとページへ�
 3. SSM のセッション署名の鍵を `.signing-key` の値で上書きする
 4. deploy と publish を実行する
 
-2回目以降の更新では、手順1の前に今の `.signing-key` の値を `.signing-key-previous` へ写します。使える古い鍵は1つ前だけなので、前回の `legacyShareKeyUntil` を過ぎてから更新してください。
+2回目以降の更新では、手順1の前に今の `.signing-key` の値を `.signing-key-previous` にコピーします。使える古い鍵は1つ前だけなので、前回の `legacyShareKeyUntil` を過ぎてから更新してください。
 
 更新前に発行した共有URLのうち、期限が `legacyShareKeyUntil` までのものだけが開けます。
 
